@@ -1,0 +1,149 @@
+# superpowers-viewer
+
+> See what's planned, in progress, and done — in your terminal or your browser.
+
+A tiny viewer for the plans and specs that [Superpowers](https://github.com/obra/superpowers) writes to `docs/superpowers/`.
+
+```
+ spview   1 List   2 Kanban                                 4 docs · ~/code/my-app
+ Docs 1/4                    plan · In Progress · 2026-11-29-auth.md          Top
+ ◐ In Progress (1)        │ # Auth rollout
+    P  Auth rollout       │
+ ○ Todo (2)               │ > **Status: IN PROGRESS.** Step 2 of 4.
+    P  Billing plan       │
+    S  Billing design     │ - [x] Session store
+ ✓ Done (1)               │ - [ ] Token refresh
+    S  Auth design        │
+ ↑↓ select  → read  2 kanban  / filter  e edit  ? help  q quit
+```
+
+## Highlights
+
+- Unfinished work on top, done at the bottom
+- Kanban board with one key (`2` or `Tab`)
+- Terminal UI by default, or a web UI with `--web`
+- Reads the status lines and checkboxes you already write
+- Action menu: copy a ready-made Superpowers prompt to execute a plan, or write one from a spec
+- Live refresh: status and checkboxes update as your agent edits the docs
+- Filter, mouse support, open in `$EDITOR`
+- Zero runtime dependencies and read-only
+
+## Install
+
+```sh
+npm install -g superpowers-viewer
+```
+
+Requires Node 18 or later.
+
+## Usage
+
+```sh
+cd my-repo
+spview
+```
+
+That's it. Use `↑`/`↓` to pick a doc, `→` to read it, and `2` for the kanban board. Press `?` for all keys.
+
+```sh
+spview --web            # web viewer at http://127.0.0.1:4747
+spview --web --port 8080
+spview ../other-repo    # view another repository
+spview | cat            # plain list for scripts: status, kind, path, title
+```
+
+| Flag | |
+| --- | --- |
+| `--tui` | Terminal viewer (default) |
+| `--web` | Local web viewer. It binds to `127.0.0.1` only and uses the next free port if the chosen one is busy |
+| `--port <n>` | Port for `--web` (default `4747`) |
+
+### Or let your AI agent do it
+
+Paste into Claude Code, Codex, or any coding agent:
+
+```text
+Install superpowers-viewer with `npm install -g superpowers-viewer`, run `spview | cat`
+here, and summarise which Superpowers plans and specs are Todo, In Progress, and Done.
+For any doc listed as "No Status", add `> **Status: NOT IMPLEMENTED.**` under its title.
+Then tell me to run `spview` (terminal) or `spview --web` (browser) to browse them.
+```
+
+## Keys
+
+The terminal and web viewers share the same keys.
+
+| Key | Action |
+| --- | --- |
+| `↑` `↓` / `j` `k` | Select a doc, or scroll the doc when it has focus |
+| `←` `→` / `h` `l` | Focus list / doc · move column (kanban) |
+| `Enter` / `space` | Read the doc · preview the card beside the board (kanban) |
+| `o` | Open the kanban card in List view |
+| `Esc` | Close the preview · clear the filter |
+| `PgUp` `PgDn` / `space` `b` | Page the doc |
+| `g` / `G` | Top / bottom of the doc |
+| `1` / `2` / `Tab` | List / kanban / toggle |
+| `c` / `C` | Collapse or expand the current status group / all groups (click a group header too) |
+| `/` | Filter by title or filename; `Esc` clears |
+| `x` | The doc's main action: **Execute plan** on a plan, **Create plan** on a spec (copies a prompt) |
+| `a` | Action menu for the doc or card (see below) |
+| `e` | Open the doc in `$VISUAL` / `$EDITOR` (terminal) |
+| `r` | Reload from disk (both viewers also watch the files) |
+| `?` | Help |
+| `q` | Quit |
+
+When every doc is Done, the list shows a 🎉 "All Superpowers shipped!" page in place of a doc (unfold Done with `c` to read them) and the empty kanban columns cheer you on.
+
+In kanban, a card opens in a side panel and the board stays in view. `↑`/`↓` step through the column with the panel following, and each card shows its checklist progress (`3/7`).
+
+In the terminal, clicking selects a doc or opens a card, and the wheel scrolls the panel under the pointer. Drag in the doc pane to select text there and copy it on release; dragging past the edge scrolls. For the terminal's own selection across the whole screen, hold `Shift` (`Option` in iTerm2, `Fn` in Terminal.app). Set `NO_COLOR=1` to turn off colours.
+
+## Actions
+
+Each doc's main button matches its type: a spec gets **Create plan**, a plan gets **Execute plan** (`x` in both viewers). Press `a`, or click `⋯`, for everything:
+
+| Key | Action |
+| --- | --- |
+| `x` | Plan: **Execute plan**, a prompt for `superpowers:subagent-driven-development` (or `executing-plans`). Spec: **Create plan**, a prompt for `superpowers:writing-plans` |
+| `p` | Copy the doc's repo-relative path |
+| `y` | Copy a "read this doc and summarise what remains" prompt |
+| `e` | Open in `$EDITOR` (terminal) or the OS default app (web) |
+
+Paste the prompt into your coding agent. Superpowers tracks progress in the agent's own to-do list and ledger, so the prompt also asks the agent to keep the doc current: set `> **Status: IN PROGRESS.**`, tick each task's `- [ ]` once it passes review, and set `> **Status: IMPLEMENTED.**` at the end. It names the doc's absolute path, so an agent working in a git worktree updates the copy that `spview` watches. Leave `spview` open and the doc moves across the board as the agent works.
+
+`spview` copies with `pbcopy`, `wl-copy`, `xclip`, `xsel` or `clip`, falling back to the terminal's clipboard (OSC 52). The web viewer shows the prompt to copy by hand if the browser blocks the clipboard.
+
+## Status
+
+`spview` reads the first status line in each doc:
+
+```md
+> **Status: NOT IMPLEMENTED.**      → Todo
+**Status:** In progress              → In Progress
+status: done   (front matter)        → Done
+```
+
+Clauses are read in order and the first one naming a status wins, so `Approved; implementation completed` is **Done**, while a bare `Approved` (a design that passed brainstorming's approval but isn't built yet) is **Todo**. With no status line, checkboxes decide: none ticked is **Todo**, some is **In Progress**, and all is **Done**. A doc with neither lands in **No Status**.
+
+## FAQ
+
+**Where does it look?** It reads `docs/superpowers/plans/*.md` and `docs/superpowers/specs/*.md` under the given directory.
+
+**Does it change my files?** No. It only reads them. `e` opens your own editor, and the prompts from `a` ask your agent to update the docs.
+
+**Is `--web` exposed to my network?** No. It listens on `127.0.0.1` only and rejects requests whose `Host` header isn't local. "Open" only accepts JSON from its own origin, and only for docs it lists.
+
+## Development
+
+```sh
+npm install         # also builds the CLI and web app
+npm test            # build + tests
+npm run coverage    # fails below 80% (Node ≥ 22.8)
+npm run dev:web     # Vite dev server for the web app; run `spview --web` alongside for the API
+```
+
+The web app lives in `web/` (React, Tailwind CSS, shadcn/ui) and is prebuilt into `dist/web`, so users install no extra dependencies. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit together.
+
+## License
+
+MIT

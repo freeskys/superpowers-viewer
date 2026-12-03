@@ -1,0 +1,636 @@
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ChevronUp, Copy, Ellipsis, FilePlus, FileText, Kanban, List, ListChecks, Maximize2, MessageSquareText, Moon, Play, RefreshCw, Search, SquarePen, Sun, X } from 'lucide-react';
+import { allDone, ALL_DONE, DEFAULT_COLLAPSED, executePrompt, filterDocs, readPrompt, KANBAN, LABELS, ORDER, progress, stepVisible, type Doc, type Status } from '../../src/status';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
+
+type View = 'list' | 'kanban';
+
+const DOT: Record<Status, string> = {
+  'in-progress': 'bg-amber-500',
+  todo: 'bg-violet-500',
+  unknown: 'bg-zinc-400',
+  done: 'bg-emerald-500',
+};
+const BADGE: Record<Status, string> = {
+  'in-progress': 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
+  todo: 'bg-violet-500/15 text-violet-700 dark:text-violet-400 border-violet-500/30',
+  unknown: 'bg-zinc-500/15 text-zinc-600 dark:text-zinc-400 border-zinc-500/30',
+  done: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
+};
+
+// via: the linked plans a spec's status was taken from (it has none of its own).
+function StatusBadge({ status, via }: { status: Status; via?: string[] }) {
+  return (
+    <Badge variant="outline" className={cn('gap-1.5 font-medium', BADGE[status])} title={via ? `From ${via.join(', ')}` : undefined}>
+      <span className={cn('size-1.5 rounded-full', DOT[status])} />
+      {LABELS[status]}
+      {via && <span className="font-normal opacity-70">· from plan</span>}
+    </Badge>
+  );
+}
+
+function KindBadge({ kind }: { kind: Doc['kind'] }) {
+  return <Badge variant="secondary" className="font-mono text-[10px] uppercase">{kind}</Badge>;
+}
+
+// A hand-edited or truncated link (e.g. "#%E0") must not crash the app.
+function hashPath(): string {
+  try {
+    return decodeURIComponent(location.hash.slice(1));
+  } catch {
+    return '';
+  }
+}
+
+function savedCollapsed(): Set<Status> {
+  try {
+    const saved = localStorage.getItem('spview-collapsed');
+    return new Set(saved ? (JSON.parse(saved) as Status[]) : DEFAULT_COLLAPSED); // saved choice wins over the default
+  } catch {
+    return new Set(DEFAULT_COLLAPSED);
+  }
+}
+
+type Notify = (message: string, text?: string) => void;
+
+// Same actions as the TUI's `a` menu. Prompts name the absolute path because spview watches the main checkout.
+function actions(doc: Doc, root: string, notify: Notify) {
+  const copy = async (what: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify(what === 'Path' ? 'Path copied' : `${what} copied. Paste it into your coding agent.`);
+    } catch {
+      notify(`Could not reach the clipboard. Copy the ${what.toLowerCase()} below.`, text);
+    }
+  };
+  const open = async () => {
+    const res = await fetch('/api/open', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: doc.path }) }).catch(() => null);
+    notify(res?.ok ? `Opened ${doc.name}` : 'Could not open the doc. Is `spview --web` still running?');
+  };
+  return [
+    doc.kind === 'plan'
+      ? { key: 'x', icon: Play, label: 'Execute plan', hint: 'Copies a prompt for your agent', run: () => copy('Execute-plan prompt', executePrompt(doc, doc.path, `${root}/${doc.path}`)) }
+      : { key: 'x', icon: FilePlus, label: 'Create plan', hint: 'Copies a writing-plans prompt for your agent', run: () => copy('Create-plan prompt', executePrompt(doc, doc.path, `${root}/${doc.path}`)) },
+    { key: 'p', icon: Copy, label: 'Copy path', run: () => copy('Path', doc.path) },
+    { key: 'y', icon: MessageSquareText, label: 'Copy "read this doc" prompt', run: () => copy('Read prompt', readPrompt(doc.path)) },
+    { key: 'e', icon: SquarePen, label: 'Open in default app', run: open },
+  ];
+}
+
+// The doc's primary action (spec: create plan, plan: execute plan) as a button, the rest in a menu beside it.
+// Menu events are stopped so a click inside it never reaches a card behind it (React bubbles through portals).
+function DocActions({ doc, root, notify, open, onOpenChange, compact }: {
+  doc: Doc; root: string; notify: Notify; open?: boolean; onOpenChange?: (open: boolean) => void; compact?: boolean;
+}) {
+  const items = actions(doc, root, notify);
+  const primary = items[0];
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const menu = (
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger asChild onClick={stop} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') stop(e); }}>
+        {compact
+          ? <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label={`Actions for ${doc.title}`}><Ellipsis className="size-4" /></Button>
+          : <Button variant="outline" size="icon" className="size-8 shrink-0" aria-label="More actions (a)" title="More actions (a)"><Ellipsis className="size-4" /></Button>}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="w-72"
+        onClick={stop}
+        onKeyDown={(e) => {
+          const item = items.find((i) => i.key === e.key);
+          if (item && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); onOpenChange?.(false); item.run(); }
+        }}
+      >
+        <DropdownMenuLabel className="truncate">{doc.title}</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {items.map(({ key, icon: Icon, label, hint, run }) => (
+          <DropdownMenuItem key={key} onSelect={run} className="items-start">
+            <Icon className="mt-0.5" />
+            <span className="flex flex-col">
+              {label}
+              {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+            </span>
+            <DropdownMenuShortcut>{key}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  if (compact) return menu;
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <Button size="sm" className="h-8 gap-1.5" onClick={primary.run} title={`${primary.hint} (x)`}>
+        <primary.icon className="size-3.5" />{primary.label}<kbd className="ml-1 font-mono text-[10px] opacity-70">x</kbd>
+      </Button>
+      {menu}
+    </div>
+  );
+}
+
+// Shown instead of a doc when every doc is done and the Done group is folded: nothing left to read.
+function AllDone({ onShow }: { onShow: () => void }) {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
+      <div className="text-5xl" aria-hidden="true">{ALL_DONE.emoji}</div>
+      <h2 className="text-2xl font-semibold tracking-tight">{ALL_DONE.title}</h2>
+      {ALL_DONE.lines.map((l) => <p key={l} className="text-muted-foreground">{l}</p>)}
+      <p className="text-sm text-muted-foreground">
+        Start one with <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">superpowers:brainstorming</code>
+      </p>
+      <Button variant="outline" size="sm" className="mt-2" onClick={onShow}>Show finished docs</Button>
+    </div>
+  );
+}
+
+function Toast({ toast, close }: { toast: { message: string; text?: string } | null; close: () => void }) {
+  return (
+    <div role="status" aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-50 w-96 max-w-[calc(100vw-2rem)]">
+      {toast && (
+        <div className="pointer-events-auto flex flex-col gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-lg">
+          <div className="flex items-start gap-2">
+            <span className="flex-1">{toast.message}</span>
+            <button type="button" onClick={close} aria-label="Dismiss" className="text-muted-foreground hover:text-foreground"><X className="size-4" /></button>
+          </div>
+          {toast.text && (
+            <textarea readOnly aria-label="Text to copy" value={toast.text} onFocus={(e) => e.currentTarget.select()} className="h-40 resize-none rounded-md border bg-muted p-2 font-mono text-xs" />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const isTyping = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+
+export function App() {
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [root, setRoot] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState('');
+  const [view, setView] = useState<View>(() => (localStorage.getItem('spview-view') as View) || 'list');
+  const [selected, setSelected] = useState(hashPath);
+  const [collapsed, setCollapsed] = useState(savedCollapsed);
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
+  const search = useRef<HTMLInputElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [toast, setToast] = useState<{ message: string; text?: string } | null>(null);
+  const notify = useCallback<Notify>((message, text) => setToast({ message, text }), []);
+  useEffect(() => {
+    if (!toast || toast.text) return; // a manual-copy box stays until dismissed
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/docs');
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+      const data = (await res.json()) as { root: string; docs: Doc[] };
+      setDocs(data.docs);
+      setRoot(data.root);
+      setError('');
+    } catch (err) {
+      setError(`Cannot reach the spview server (${(err as Error).message}). Is \`spview --web\` still running?`);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    window.addEventListener('focus', load);
+    // Live refresh: the server pushes "change" when a plan or spec is written, e.g. an agent ticking checkboxes.
+    const events = new EventSource('/api/events');
+    events.onmessage = () => load();
+    return () => { window.removeEventListener('focus', load); events.close(); };
+  }, [load]);
+
+  useEffect(() => {
+    localStorage.setItem('spview-view', view);
+  }, [view]);
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
+    localStorage.setItem('spview-theme', dark ? 'dark' : 'light');
+  }, [dark]);
+
+  const shown = useMemo(() => filterDocs(docs, query), [docs, query]);
+  const current = shown.find((d) => d.path === selected) ?? shown[0];
+
+  const select = useCallback((d: Doc | undefined) => {
+    if (!d) return;
+    setSelected(d.path);
+    history.replaceState(null, '', `#${encodeURIComponent(d.path)}`);
+    // Opening a doc from a link or the kanban reveals its group, like a file tree revealing the active file.
+    setCollapsed((c) => (c.has(d.status) ? new Set([...c].filter((s) => s !== d.status)) : c));
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem('spview-collapsed', JSON.stringify([...collapsed]));
+  }, [collapsed]);
+  // A filter shows every match, so groups only collapse while no filter is active.
+  const hidden = useMemo(() => (query ? new Set<Status>() : collapsed), [query, collapsed]);
+  const toggleGroup = useCallback((s: Status) => {
+    setCollapsed((c) => {
+      const next = new Set(c);
+      if (!next.delete(s)) next.add(s);
+      return next;
+    });
+  }, []);
+  const toggleAll = useCallback(() => {
+    setCollapsed((c) => (c.size ? new Set() : new Set(ORDER)));
+  }, []);
+
+  useEffect(() => {
+    document.title = current ? `${current.title} · spview` : 'spview';
+  }, [current]);
+
+  // Same keys as the TUI: j/k or arrows select, / filters, esc clears, 1/2 switch views.
+  // useEffectEvent reads the latest state, so the listener is attached once instead of every render.
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (document.querySelector('[role="dialog"], [role="menu"]')) return; // the side panel and menus handle their own keys
+    if (isTyping(e)) {
+      if (e.key === 'Escape') { setQuery(''); (e.target as HTMLElement).blur(); }
+      return;
+    }
+    const i = current ? shown.indexOf(current) : -1;
+    // j/k step over collapsed groups without expanding them (select() would expand).
+    const move = (n: number) => { if (n !== i) { setSelected(shown[n].path); history.replaceState(null, '', `#${encodeURIComponent(shown[n].path)}`); } };
+    if (e.key === '/') { e.preventDefault(); search.current?.focus(); }
+    else if (e.key === 'Escape') setQuery('');
+    else if (e.key === '1') setView('list');
+    else if (e.key === '2') setView('kanban');
+    else if (view === 'list' && (e.key === 'j' || e.key === 'ArrowDown')) { e.preventDefault(); move(stepVisible(shown, i, 1, hidden)); }
+    else if (view === 'list' && (e.key === 'k' || e.key === 'ArrowUp')) { e.preventDefault(); move(stepVisible(shown, i, -1, hidden)); }
+    else if (view === 'list' && e.key === 'c' && current) toggleGroup(current.status);
+    else if (view === 'list' && e.key === 'C') toggleAll();
+    else if (view === 'list' && e.key === 'a' && current) { e.preventDefault(); setMenuOpen(true); }
+    else if (view === 'list' && e.key === 'x' && current) actions(current, root, notify)[0].run();
+  });
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => onKey(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
+
+  // Follow relative links between plans and specs inside the viewer.
+  const openLink = useCallback((href: string) => {
+    const base = href.split('#')[0].split('/').pop();
+    const target = docs.find((d) => d.name === base);
+    if (!target) return false;
+    setQuery('');
+    setView('list');
+    select(target);
+    return true;
+  }, [docs, select]);
+
+  const counts = useMemo(() => {
+    const c: Partial<Record<Status, number>> = {};
+    for (const d of docs) c[d.status] = (c[d.status] ?? 0) + 1;
+    return c;
+  }, [docs]);
+
+  return (
+    <div className="flex h-screen flex-col">
+      <header className="flex flex-wrap items-center gap-3 border-b px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <FileText className="size-5" />
+          <span className="font-semibold tracking-tight">spview</span>
+        </div>
+        <span className="hidden truncate text-sm text-muted-foreground md:block" title={root}>{root}</span>
+        <div className="hidden items-center gap-1.5 lg:flex">
+          {ORDER.filter((s) => counts[s]).map((s) => (
+            <span key={s} className="flex items-center gap-1 text-xs text-muted-foreground">
+              <span className={cn('size-2 rounded-full', DOT[s])} />
+              {counts[s]} {LABELS[s]}
+            </span>
+          ))}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              ref={search}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter…"
+              aria-label="Filter docs by title or filename"
+              className="h-8 w-44 pl-8 sm:w-60"
+            />
+            <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border px-1 font-mono text-[10px] text-muted-foreground">/</kbd>
+          </div>
+          <Tabs value={view} onValueChange={(v) => setView(v as View)}>
+            <TabsList className="h-8">
+              <TabsTrigger value="list" className="gap-1.5 text-xs"><List className="size-3.5" />List</TabsTrigger>
+              <TabsTrigger value="kanban" className="gap-1.5 text-xs"><Kanban className="size-3.5" />Kanban</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <IconButton label="Reload docs" onClick={load}>
+            <RefreshCw className={cn('size-4', loading && 'animate-spin')} />
+          </IconButton>
+          <IconButton label={dark ? 'Light theme' : 'Dark theme'} onClick={() => setDark(!dark)}>
+            {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+          </IconButton>
+        </div>
+      </header>
+
+      {error && <div role="alert" className="border-b bg-destructive/10 px-4 py-2 text-sm text-destructive">{error}</div>}
+
+      <main className="min-h-0 flex-1 overflow-hidden">
+        {view === 'list'
+          ? <ListView shown={shown} current={current} party={!query && allDone(docs) && collapsed.has('done')} query={query} select={select} openLink={openLink} hidden={hidden} toggleGroup={toggleGroup} toggleAll={toggleAll}
+              actions={current && <DocActions doc={current} root={root} notify={notify} open={menuOpen} onOpenChange={setMenuOpen} />} />
+          : <KanbanView shown={shown} openFull={(d) => { select(d); setView('list'); }} openLink={openLink} root={root} notify={notify} />}
+      </main>
+      <Toast toast={toast} close={() => setToast(null)} />
+    </div>
+  );
+}
+
+function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="icon" className="size-8" onClick={onClick} aria-label={label}>{children}</Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function DocBody({ doc, openLink }: { doc: Doc; openLink: (href: string) => boolean }) {
+  return (
+    <div className="prose prose-neutral max-w-none dark:prose-invert prose-headings:scroll-mt-4 prose-pre:bg-muted prose-pre:text-foreground prose-code:before:content-none prose-code:after:content-none prose-blockquote:not-italic [&_blockquote_p]:before:content-none [&_blockquote_p]:after:content-none">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ href = '', children }) => {
+            const external = /^[a-z]+:/i.test(href);
+            return (
+              <a
+                href={href}
+                target={external ? '_blank' : undefined}
+                rel={external ? 'noreferrer' : undefined}
+                onClick={(e) => { if (!external && /\.md(#|$)/.test(href) && openLink(href)) e.preventDefault(); }}
+              >
+                {children}
+              </a>
+            );
+          },
+        }}
+      >
+        {doc.body}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+function Progress({ body }: { body: string }) {
+  const { done, total } = progress(body);
+  if (!total) return null;
+  return (
+    <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums" title={`${done} of ${total} tasks done`}>
+      <ListChecks className="size-3.5" />
+      {done}/{total}
+      <span className="h-1 w-12 overflow-hidden rounded-full bg-muted">
+        <span className="block h-full rounded-full bg-emerald-500" style={{ width: `${(100 * done) / total}%` }} />
+      </span>
+    </span>
+  );
+}
+
+function ListView({ shown, current, party, query, select, openLink, hidden, toggleGroup, toggleAll, actions }: {
+  shown: Doc[]; current?: Doc; party: boolean; query: string; select: (d: Doc) => void; openLink: (href: string) => boolean;
+  hidden: ReadonlySet<Status>; toggleGroup: (s: Status) => void; toggleAll: () => void; actions: ReactNode;
+}) {
+  const groups = ORDER.filter((s) => shown.some((d) => d.status === s));
+  const allCollapsed = groups.length > 0 && groups.every((s) => hidden.has(s));
+  const active = useRef<HTMLButtonElement>(null);
+  // Braces matter: Chrome's scrollIntoView returns a Promise, and an effect must not return one
+  // (React would call it as the cleanup on the next selection and crash the app).
+  useEffect(() => {
+    active.current?.scrollIntoView({ block: 'nearest' });
+  }, [current]);
+
+  // minmax(0,1fr) row: the panels take the screen height and scroll on their own instead of growing the page.
+  return (
+    <div className="grid h-full grid-cols-[minmax(240px,320px)_1fr] grid-rows-[minmax(0,1fr)]">
+      <div className="flex min-h-0 flex-col border-r">
+        <div className="flex items-center gap-1 border-b px-3 py-1.5">
+          <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Docs</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{shown.length}</span>
+          <div className="ml-auto">
+            <IconButton label={allCollapsed ? 'Expand all (C)' : 'Collapse all (C)'} onClick={toggleAll}>
+              {allCollapsed ? <ChevronsUpDown className="size-4" /> : <ChevronsDownUp className="size-4" />}
+            </IconButton>
+          </div>
+        </div>
+        <ScrollArea className="min-h-0 flex-1">
+          <nav className="p-2" aria-label="Docs">
+            {!shown.length && <p className="px-2 py-6 text-center text-sm text-muted-foreground">No docs match “{query}”</p>}
+            {ORDER.map((status) => {
+              const group = shown.filter((d) => d.status === status);
+              if (!group.length) return null;
+              const open = !hidden.has(status);
+              const holdsCurrent = !open && current?.status === status; // the open doc lives in this collapsed group
+              return (
+                <section key={status} className="mb-1">
+                  <h2>
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(status)}
+                      aria-expanded={open}
+                      className={cn(
+                        'flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase transition-colors hover:bg-accent hover:text-foreground',
+                        holdsCurrent && 'bg-accent/60 text-foreground',
+                      )}
+                    >
+                      <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+                      <span className={cn('size-2 rounded-full', DOT[status])} />
+                      {LABELS[status]}
+                      <span className="ml-auto font-normal tabular-nums">{group.length}</span>
+                    </button>
+                  </h2>
+                  {open && group.map((d) => {
+                    const on = d === current;
+                    return (
+                      <button
+                        key={d.path}
+                        ref={on ? active : undefined}
+                        onClick={() => select(d)}
+                        aria-current={on ? 'page' : undefined}
+                        className={cn(
+                          'flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent',
+                          on && 'bg-accent',
+                        )}
+                      >
+                        <span className="flex items-center gap-2">
+                          <KindBadge kind={d.kind} />
+                          <span className="truncate text-sm font-medium">{d.title}</span>
+                        </span>
+                        <span className="truncate pl-0.5 font-mono text-[11px] text-muted-foreground">{d.name}</span>
+                      </button>
+                    );
+                  })}
+                </section>
+              );
+            })}
+          </nav>
+        </ScrollArea>
+      </div>
+
+      <ScrollArea className="h-full">
+        {party ? <AllDone onShow={() => toggleGroup('done')} /> : current ? (
+          <article className="mx-auto max-w-3xl px-8 py-6">
+            <div className="mb-6 flex flex-wrap items-center gap-2 border-b pb-4">
+              <KindBadge kind={current.kind} />
+              <StatusBadge status={current.status} via={current.via} />
+              <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={current.path}>{current.path}</span>
+              {actions}
+            </div>
+            <DocBody doc={current} openLink={openLink} />
+          </article>
+        ) : (
+          <p className="p-8 text-sm text-muted-foreground">Select a doc.</p>
+        )}
+      </ScrollArea>
+    </div>
+  );
+}
+
+// Cards open in a side panel (GitHub Projects / Linear peek): the board stays in view,
+// ↑↓ or j/k step through the column, "Open in list" leaves the board, Esc closes.
+function KanbanView({ shown, openFull, openLink, root, notify }: {
+  shown: Doc[]; openFull: (d: Doc) => void; openLink: (href: string) => boolean; root: string; notify: Notify;
+}) {
+  const [peekPath, setPeekPath] = useState<string>();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const columns = KANBAN.filter((s) => s !== 'unknown' || shown.some((d) => d.status === s));
+  const peek = shown.find((d) => d.path === peekPath);
+  const column = useMemo(() => (peek ? shown.filter((d) => d.status === peek.status) : []), [shown, peek]);
+  const at = peek ? column.indexOf(peek) : -1;
+  const step = (delta: number) => {
+    const next = column[at + delta];
+    if (next) setPeekPath(next.path);
+  };
+
+  // Attached only while the panel is open; useEffectEvent sees the current card without re-subscribing.
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (!peek || e.metaKey || e.ctrlKey || e.altKey || isTyping(e) || document.querySelector('[role="menu"]')) return;
+    if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); step(1); }
+    else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
+    else if (e.key === 'o') openFull(peek);
+    else if (e.key === 'a') { e.preventDefault(); setMenuOpen(true); }
+    else if (e.key === 'x') actions(peek, root, notify)[0].run();
+  });
+  const open = !!peek;
+  useEffect(() => {
+    if (!open) return;
+    const listener = (e: KeyboardEvent) => onKey(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, [open]);
+
+  return (
+    <>
+      <div className="grid h-full auto-cols-[minmax(260px,1fr)] grid-flow-col grid-rows-[minmax(0,1fr)] gap-4 overflow-x-auto p-4">
+        {columns.map((status) => {
+          const cards = shown.filter((d) => d.status === status);
+          return (
+            <section key={status} className="flex min-h-0 flex-col rounded-xl bg-muted/50">
+              <h2 className="flex items-center gap-2 px-3 py-2.5 text-sm font-semibold">
+                <span className={cn('size-2 rounded-full', DOT[status])} />
+                {LABELS[status]}
+                <Badge variant="secondary" className="ml-auto tabular-nums">{cards.length}</Badge>
+              </h2>
+              <ScrollArea className="min-h-0 flex-1">
+                <div className="flex flex-col gap-2 px-2 pb-2">
+                  {!cards.length && (allDone(shown) && status !== 'done'
+                    ? (
+                      <p className="flex flex-col gap-1 rounded-lg border border-dashed p-4 text-center text-sm">
+                        <span className="text-2xl" aria-hidden="true">{status === 'todo' ? '🎉' : '🦸'}</span>
+                        <span className="font-medium">{status === 'todo' ? 'Nothing left to do!' : 'All Superpowers shipped!'}</span>
+                        {status === 'todo' && <span className="text-xs text-muted-foreground">Let's work on another Superpowers project 🚀</span>}
+                      </p>
+                    )
+                    : <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">Empty</p>)}
+                  {cards.map((d) => (
+                    <Card
+                      key={d.path}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Preview ${d.title}`}
+                      onClick={() => setPeekPath(d.path)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPeekPath(d.path); } }}
+                      className={cn(
+                        'cursor-pointer gap-2 py-3 transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                        d === peek && 'ring-2 ring-primary',
+                      )}
+                    >
+                      <CardHeader className="flex items-start gap-1 px-3">
+                        <CardTitle className="flex-1 text-sm leading-snug">{d.title}</CardTitle>
+                        <DocActions doc={d} root={root} notify={notify} compact />
+                      </CardHeader>
+                      <CardContent className="flex flex-col gap-2 px-3">
+                        <div className="flex items-center gap-2">
+                          <KindBadge kind={d.kind} />
+                          <span className="truncate font-mono text-[11px] text-muted-foreground">{d.name}</span>
+                        </div>
+                        <Progress body={d.body} />
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              </ScrollArea>
+            </section>
+          );
+        })}
+      </div>
+
+      <Sheet open={!!peek} onOpenChange={(open) => { if (!open) setPeekPath(undefined); }}>
+        <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-2xl">
+          {peek && (
+            <>
+              <SheetHeader className="gap-3 border-b p-4 pr-12">
+                <div className="flex flex-wrap items-center gap-2">
+                  <KindBadge kind={peek.kind} />
+                  <StatusBadge status={peek.status} via={peek.via} />
+                  <Progress body={peek.body} />
+                </div>
+                <SheetTitle className="text-lg leading-snug">{peek.title}</SheetTitle>
+                <SheetDescription className="font-mono text-xs">{peek.path}</SheetDescription>
+                <div className="flex items-center gap-1">
+                  <IconButton label="Previous card (k)" onClick={() => step(-1)}><ChevronUp className="size-4" /></IconButton>
+                  <IconButton label="Next card (j)" onClick={() => step(1)}><ChevronDown className="size-4" /></IconButton>
+                  <span className="text-xs text-muted-foreground tabular-nums">{at + 1} of {column.length} in {LABELS[peek.status]}</span>
+                  <div className="ml-auto flex items-center gap-1">
+                    <DocActions doc={peek} root={root} notify={notify} open={menuOpen} onOpenChange={setMenuOpen} />
+                    <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => openFull(peek)}>
+                      <Maximize2 className="size-3.5" />Open in list
+                    </Button>
+                  </div>
+                </div>
+              </SheetHeader>
+              <ScrollArea className="min-h-0 flex-1">
+                <div className="px-6 py-5"><DocBody doc={peek} openLink={openLink} /></div>
+              </ScrollArea>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}
