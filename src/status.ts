@@ -8,7 +8,8 @@ export interface Doc {
   title: string;
   status: Status;
   body: string;
-  via?: string[]; // spec only: names of the linked plans its status was taken from
+  plans?: string[]; // spec only: names of the plans linked to it (either direction)
+  fromPlan?: boolean; // spec only: its status was taken from those plans
 }
 
 // Display order in list mode: unfinished work first, done last.
@@ -52,19 +53,33 @@ function readStatus(text: string): { status: Status; weak: boolean } {
 // Superpowers writes the spec first (brainstorming) and never gives it a status line; the plan
 // (writing-plans) links its spec and carries the progress. So a spec whose own text says nothing about
 // progress takes it from the plans linked to it, in either direction (by filename). Explicit status wins.
-export function linkSpecs<T extends Pick<Doc, 'kind' | 'name' | 'body' | 'status' | 'via'>>(docs: T[]): T[] {
+export function linkSpecs<T extends Pick<Doc, 'kind' | 'name' | 'body' | 'status' | 'plans' | 'fromPlan'>>(docs: T[]): T[] {
   const plans = docs.filter((d) => d.kind === 'plan');
   const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const mentions = (text: string, name: string) => new RegExp(`(?<![\\w-])${esc(name)}(?![\\w-])`).test(text); // whole filename only
   for (const spec of docs) {
-    if (spec.kind !== 'spec' || !readStatus(spec.body).weak) continue;
+    if (spec.kind !== 'spec') continue;
     const linked = plans.filter((p) => mentions(p.body, spec.name) || mentions(spec.body, p.name));
     if (!linked.length) continue;
+    spec.plans = linked.map((p) => p.name);
+    if (!readStatus(spec.body).weak) continue;
     const s = linked.map((p) => p.status);
     spec.status = s.every((x) => x === 'done') ? 'done' : s.some((x) => x === 'done' || x === 'in-progress') ? 'in-progress' : 'todo';
-    spec.via = linked.map((p) => p.name);
+    spec.fromPlan = true;
   }
   return docs;
+}
+
+// The doc's main action (x / the primary button). A spec that already has a plan opens it (an unfinished one first,
+// then the newest) instead of creating another; a finished spec with no plan has nothing left to do.
+export type Primary<T> = { kind: 'execute' } | { kind: 'create' } | { kind: 'open'; plan: T } | null;
+export function primaryAction<T extends Pick<Doc, 'kind' | 'name' | 'status' | 'plans'>>(doc: T, docs: T[]): Primary<T> {
+  if (doc.kind === 'plan') return { kind: 'execute' };
+  const linked = new Set(doc.plans);
+  const plan = docs.filter((d) => d.kind === 'plan' && linked.has(d.name))
+    .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || b.name.localeCompare(a.name))[0];
+  if (plan) return { kind: 'open', plan };
+  return doc.status === 'done' ? null : { kind: 'create' };
 }
 
 // Checklist progress ("- [x]" items), shown on kanban cards.

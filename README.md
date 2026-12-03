@@ -85,7 +85,7 @@ The terminal and web viewers share the same keys.
 | `1` / `2` / `Tab` | List / kanban / toggle |
 | `c` / `C` | Collapse or expand the current status group / all groups (click a group header too) |
 | `/` | Filter by title or filename; `Esc` clears |
-| `x` | The doc's main action: **Execute plan** on a plan, **Create plan** on a spec (copies a prompt) |
+| `x` | The doc's main action: **Execute plan** on a plan; on a spec, **Open plan** if one links to it, else **Create plan** |
 | `a` | Action menu for the doc or card (see below) |
 | `e` | Open the doc in `$VISUAL` / `$EDITOR` (terminal) |
 | `r` | Reload from disk (both viewers also watch the files) |
@@ -100,11 +100,20 @@ In the terminal, clicking selects a doc or opens a card, and the wheel scrolls t
 
 ## Actions
 
-Each doc's main button matches its type: a spec gets **Create plan**, a plan gets **Execute plan** (`x` in both viewers). Press `a`, or click `⋯`, for everything:
+Each doc's main button (`x` in both viewers) follows where it is in the Superpowers flow:
+
+| Doc | Main action |
+| --- | --- |
+| Plan | **Execute plan**: copies the execute prompt |
+| Spec with a linked plan | **Open plan**: jumps to it (an unfinished one first, else the newest) |
+| Spec without a plan | **Create plan**: copies the writing-plans prompt |
+| Done spec without a plan | None; nothing left to do |
+
+Press `a`, or click `⋯`, for everything: Press `a`, or click `⋯`, for everything:
 
 | Key | Action |
 | --- | --- |
-| `x` | Plan: **Execute plan**, a prompt for `superpowers:subagent-driven-development` (or `executing-plans`). Spec: **Create plan**, a prompt for `superpowers:writing-plans` |
+| `x` | The main action above. The execute prompt targets `superpowers:subagent-driven-development` (or `executing-plans`); the create prompt targets `superpowers:writing-plans` |
 | `p` | Copy the doc's repo-relative path |
 | `y` | Copy a "read this doc and summarise what remains" prompt |
 | `e` | Open in `$EDITOR` (terminal) or the OS default app (web) |
@@ -124,6 +133,8 @@ status: done   (front matter)        → Done
 ```
 
 Clauses are read in order and the first one naming a status wins, so `Approved; implementation completed` is **Done**, while a bare `Approved` (a design that passed brainstorming's approval but isn't built yet) is **Todo**. With no status line, checkboxes decide: none ticked is **Todo**, some is **In Progress**, and all is **Done**. A doc with neither lands in **No Status**.
+
+Superpowers writes the spec first and never gives it a status, so a spec with no status line (or only `Approved`) follows the plan linked to it, in either direction by filename: any plan in progress makes it **In Progress**, all done makes it **Done**. It's marked "from plan", and it updates live as the agent ticks the plan's boxes.
 
 ## FAQ
 

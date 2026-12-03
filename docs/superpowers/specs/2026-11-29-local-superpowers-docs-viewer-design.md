@@ -30,6 +30,7 @@ The web viewer is optional and kept as close to the TUI as possible: same groupi
    - Done: done, implemented, complete(d), shipped, finished, merged.
 2. Otherwise, task checkboxes: none checked → Todo, some → In Progress, all → Done.
 3. Otherwise No Status.
+4. A spec with no progress of its own (no status line or checkboxes, or only `Approved`) takes the status of the plans linked to it, in either direction by whole filename: all done → Done, any done or in progress → In Progress, else Todo. Viewers mark it "from plan". Brainstorming writes specs without a status, and the plan from writing-plans links its spec, so this is the normal case.
 
 ## Keys
 
@@ -39,7 +40,7 @@ The web viewer is optional and kept as close to the TUI as possible: same groupi
 | Kanban | `←`/`→`/`↑`/`↓` or `h`/`j`/`k`/`l` move · `Enter`/`space`/click preview · `o` open in list · `Esc` close preview |
 | List groups | `c` fold/unfold the current doc's group · `C` all groups · click a header. Folding keeps the open doc open and highlights its header. `j`/`k` skip folded docs. A filter shows all matches. Opening a doc from a link or the kanban unfolds its group. The web viewer remembers folded groups. |
 | Both | `1`/`2`/`Tab` switch view · `/` filter (`Esc` clears) · `a` actions · `e` open in `$EDITOR` · `r` reload · `?` help · `q`/`Ctrl+C` quit |
-| Actions | `x` the doc's main action, also outside the menu: plan → Execute plan, spec → Create plan (copies the prompt) · `p` copy path · `y` copy a read prompt · `e` open in editor (web: OS default app) |
+| Actions | `x` the doc's main action, also outside the menu: plan → Execute plan; spec with a linked plan → Open plan (unfinished first, else newest); other spec → Create plan; Done spec without a plan → none · `p` copy path · `y` copy a read prompt · `e` open in editor (web: OS default app) |
 | Mouse | Click selects a doc or card · wheel scrolls the panel under the pointer; the list and the doc scroll independently · drag in the doc pane selects text within it and copies on release (Shift-drag for native selection) |
 
 Kanban cards open in a side panel, as in GitHub Projects and Linear's peek, so the board stays in view. The TUI narrows the board to the columns around the cursor, with `‹`/`›` marking hidden columns. The web viewer uses a shadcn `Sheet` with previous/next and "Open in list". The preview follows the cursor, and cards show checklist progress.

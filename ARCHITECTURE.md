@@ -62,6 +62,8 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 
 - `Doc` is `{ kind, name, path, title, status, body }`; `Status` is `in-progress | todo | unknown | done`.
 - `parseStatus` reads the first `Status:` line (blockquote, bold or front matter). Clauses are read in order and the first naming a status wins; a bare `Approved`/`Accepted` (the brainstorming approval gate) means Todo. Without a status line, checkboxes decide (none / some / all ticked), else `unknown` ("No Status").
+- `linkSpecs` (run by `loadDocs` before sorting): records every spec's linked plans in `Doc.plans` (either direction, whole filename); a spec whose own text says nothing about progress takes their status and gets `fromPlan`, shown as "from plan".
+- `primaryAction(doc, docs)`: the main action both UIs show and bind to `x`. Plan → execute; spec with a plan → open it (unfinished first, else newest); other spec → create; Done spec without a plan → none.
 - `ORDER` (list: unfinished first, done last), `KANBAN` (columns), `DEFAULT_COLLAPSED` (Done folded), `stepVisible` (j/k skipping folded groups), `allDone` / `ALL_DONE` (empty state).
 - `executePrompt` / `readPrompt` build the prompts the action menu copies, written against the Superpowers skills: `writing-plans` for a spec; `subagent-driven-development` / `executing-plans` for a plan, asking the controller to keep the Status line and checkboxes current at the main checkout's absolute path (the file spview watches, not a worktree copy).
 - Invariant: `status.ts` uses no Node APIs, because the web bundle imports it directly.
@@ -70,7 +72,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 
 - `run(root, docs, io)` owns one state object `st` and redraws the whole screen on every event (`render()`); views are functions of `st` returning lines.
 - Alternate screen, hidden cursor, SGR mouse (1000/1002/1006). `parseInput` turns raw bytes into keys and mouse events (click, release, drag, wheel). `NO_COLOR` honoured.
-- Views: list (left list, right doc pane, independent scrolling), kanban (board + peek pane), help, action menu (`a`; `x` runs the primary action directly: plan → Execute plan, spec → Create plan), copy confirmation, all-done empty state.
+- Views: list (left list, right doc pane, independent scrolling), kanban (board + peek pane), help, action menu (`a`, built per doc by `actionsFor`; `x` runs `primaryAction` directly, and Open plan jumps via `openDoc`), copy confirmation, all-done empty state.
 - Text selection happens in-app inside the doc pane (drag → highlight → copy on release), so it never spans the list.
 - `IO` (`input`, `output`, `exit`, optional `copy`) is injected so tests run without a TTY or a real clipboard.
 - `fs.watch` on plans/ and specs/ (150 ms debounce, `unref`'d) reloads and keeps the cursor on the same doc.
@@ -87,7 +89,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 
 - React 19, Tailwind v4, shadcn/ui (Radix), react-markdown + remark-gfm, lucide icons; built with Vite 8.
 - Mirrors the TUI: grouping, folding (persisted in `localStorage`), filter, keys (`/`, `1`/`2`, `j`/`k`, `c`/`C`, `a`, `x`), kanban side sheet, all-done page.
-- `DocActions`: a primary button by doc kind (spec → Create plan, plan → Execute plan) plus a `⋯` menu; cards show only the `⋯`.
+- `DocActions`: the `primaryAction` button (Execute / Open / Create plan, or none) plus a `⋯` menu; cards show only the `⋯`. Actions get a `Ctx` (`docs`, `root`, `notify`, `openDoc`).
 - The selected doc lives in the URL hash. Live refresh via `EventSource('/api/events')`, plus reload on window focus.
 - Global keys use `useEffectEvent` so listeners attach once; they stand down while a dialog or menu is open.
 
@@ -134,7 +136,6 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 ## 9. Future Considerations / Roadmap
 
 - Not yet published to npm.
-- A spec could take its status from the plan that links to it, since brainstorming writes specs without a status line.
 - Column widths assume one cell per UTF-16 unit (`fit`): CJK titles and single-unit emoji misalign. Switch to a string-width function if users hit it.
 - `parseInput` assumes the terminal never splits an escape sequence across reads.
 - The TUI styles Markdown per line (no inline bold, tables or links); the web app renders full GFM.
@@ -143,7 +144,7 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 ## 10. Project Identification
 
 - Project name: superpowers-viewer (`spview`)
-- Repository URL: not set (no git remote yet)
+- Repository URL: https://github.com/freeskys/superpowers-viewer
 - Primary contact/team: the repository owner
 - Date of last update: 2026-12-03
 

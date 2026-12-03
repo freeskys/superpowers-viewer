@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ChevronUp, Copy, Ellipsis, FilePlus, FileText, Kanban, List, ListChecks, Maximize2, MessageSquareText, Moon, Play, RefreshCw, Search, SquarePen, Sun, X } from 'lucide-react';
-import { allDone, ALL_DONE, DEFAULT_COLLAPSED, executePrompt, filterDocs, readPrompt, KANBAN, LABELS, ORDER, progress, stepVisible, type Doc, type Status } from '../../src/status';
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ChevronUp, Copy, Ellipsis, FileInput, FilePlus, FileText, Kanban, List, ListChecks, Maximize2, MessageSquareText, Moon, Play, RefreshCw, Search, SquarePen, Sun, X, type LucideIcon } from 'lucide-react';
+import { allDone, ALL_DONE, DEFAULT_COLLAPSED, executePrompt, primaryAction, filterDocs, readPrompt, KANBAN, LABELS, ORDER, progress, stepVisible, type Doc, type Status } from '../../src/status';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -29,13 +29,14 @@ const BADGE: Record<Status, string> = {
   done: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
 };
 
-// via: the linked plans a spec's status was taken from (it has none of its own).
-function StatusBadge({ status, via }: { status: Status; via?: string[] }) {
+// A spec with no status of its own shows its linked plans' status, marked "from plan".
+function StatusBadge({ doc }: { doc: Doc }) {
+  const { status } = doc;
   return (
-    <Badge variant="outline" className={cn('gap-1.5 font-medium', BADGE[status])} title={via ? `From ${via.join(', ')}` : undefined}>
+    <Badge variant="outline" className={cn('gap-1.5 font-medium', BADGE[status])} title={doc.fromPlan ? `From ${doc.plans?.join(', ')}` : undefined}>
       <span className={cn('size-1.5 rounded-full', DOT[status])} />
       {LABELS[status]}
-      {via && <span className="font-normal opacity-70">· from plan</span>}
+      {doc.fromPlan && <span className="font-normal opacity-70">· from plan</span>}
     </Badge>
   );
 }
@@ -63,9 +64,13 @@ function savedCollapsed(): Set<Status> {
 }
 
 type Notify = (message: string, text?: string) => void;
+// What the actions need from the app: every doc (to find a spec's plan), the repo root, the toast, and navigation.
+interface Ctx { docs: Doc[]; root: string; notify: Notify; openDoc: (d: Doc) => void }
 
-// Same actions as the TUI's `a` menu. Prompts name the absolute path because spview watches the main checkout.
-function actions(doc: Doc, root: string, notify: Notify) {
+// Same actions as the TUI's `a` menu; the first is the doc's main action (x), when it has one.
+// Prompts name the absolute path because spview watches the main checkout.
+interface Item { key: string; icon: LucideIcon; label: string; hint?: string; run: () => unknown }
+function actions(doc: Doc, { docs, root, notify, openDoc }: Ctx): Item[] {
   const copy = async (what: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -78,10 +83,14 @@ function actions(doc: Doc, root: string, notify: Notify) {
     const res = await fetch('/api/open', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: doc.path }) }).catch(() => null);
     notify(res?.ok ? `Opened ${doc.name}` : 'Could not open the doc. Is `spview --web` still running?');
   };
+  const p = primaryAction(doc, docs);
+  const prompt = (what: string) => () => copy(what, executePrompt(doc, doc.path, `${root}/${doc.path}`));
+  const main: Item[] = !p ? []
+    : p.kind === 'execute' ? [{ key: 'x', icon: Play, label: 'Execute plan', hint: 'Copies a prompt for your agent', run: prompt('Execute-plan prompt') }]
+    : p.kind === 'create' ? [{ key: 'x', icon: FilePlus, label: 'Create plan', hint: 'Copies a writing-plans prompt for your agent', run: prompt('Create-plan prompt') }]
+    : [{ key: 'x', icon: FileInput, label: 'Open plan', hint: p.plan.title, run: () => openDoc(p.plan) }];
   return [
-    doc.kind === 'plan'
-      ? { key: 'x', icon: Play, label: 'Execute plan', hint: 'Copies a prompt for your agent', run: () => copy('Execute-plan prompt', executePrompt(doc, doc.path, `${root}/${doc.path}`)) }
-      : { key: 'x', icon: FilePlus, label: 'Create plan', hint: 'Copies a writing-plans prompt for your agent', run: () => copy('Create-plan prompt', executePrompt(doc, doc.path, `${root}/${doc.path}`)) },
+    ...main,
     { key: 'p', icon: Copy, label: 'Copy path', run: () => copy('Path', doc.path) },
     { key: 'y', icon: MessageSquareText, label: 'Copy "read this doc" prompt', run: () => copy('Read prompt', readPrompt(doc.path)) },
     { key: 'e', icon: SquarePen, label: 'Open in default app', run: open },
@@ -90,11 +99,11 @@ function actions(doc: Doc, root: string, notify: Notify) {
 
 // The doc's primary action (spec: create plan, plan: execute plan) as a button, the rest in a menu beside it.
 // Menu events are stopped so a click inside it never reaches a card behind it (React bubbles through portals).
-function DocActions({ doc, root, notify, open, onOpenChange, compact }: {
-  doc: Doc; root: string; notify: Notify; open?: boolean; onOpenChange?: (open: boolean) => void; compact?: boolean;
+function DocActions({ doc, ctx, open, onOpenChange, compact }: {
+  doc: Doc; ctx: Ctx; open?: boolean; onOpenChange?: (open: boolean) => void; compact?: boolean;
 }) {
-  const items = actions(doc, root, notify);
-  const primary = items[0];
+  const items = actions(doc, ctx);
+  const primary = items[0].key === 'x' ? items[0] : undefined;
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   const menu = (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
@@ -130,9 +139,11 @@ function DocActions({ doc, root, notify, open, onOpenChange, compact }: {
   if (compact) return menu;
   return (
     <div className="flex shrink-0 items-center gap-1">
-      <Button size="sm" className="h-8 gap-1.5" onClick={primary.run} title={`${primary.hint} (x)`}>
-        <primary.icon className="size-3.5" />{primary.label}<kbd className="ml-1 font-mono text-[10px] opacity-70">x</kbd>
-      </Button>
+      {primary && (
+        <Button size="sm" className="h-8 gap-1.5" onClick={primary.run} title={`${primary.hint} (x)`}>
+          <primary.icon className="size-3.5" />{primary.label}<kbd className="ml-1 font-mono text-[10px] opacity-70">x</kbd>
+        </Button>
+      )}
       {menu}
     </div>
   );
@@ -278,7 +289,7 @@ export function App() {
     else if (view === 'list' && e.key === 'c' && current) toggleGroup(current.status);
     else if (view === 'list' && e.key === 'C') toggleAll();
     else if (view === 'list' && e.key === 'a' && current) { e.preventDefault(); setMenuOpen(true); }
-    else if (view === 'list' && e.key === 'x' && current) actions(current, root, notify)[0].run();
+    else if (view === 'list' && e.key === 'x' && current) actions(current, ctx).find((a) => a.key === 'x')?.run();
   });
   useEffect(() => {
     const listener = (e: KeyboardEvent) => onKey(e);
@@ -296,6 +307,9 @@ export function App() {
     select(target);
     return true;
   }, [docs, select]);
+
+  // "Open plan" jumps like a link: clear the filter, switch to the list, reveal the doc.
+  const ctx = useMemo<Ctx>(() => ({ docs, root, notify, openDoc: (d) => { setQuery(''); setView('list'); select(d); } }), [docs, root, notify, select]);
 
   const counts = useMemo(() => {
     const c: Partial<Record<Status, number>> = {};
@@ -352,8 +366,8 @@ export function App() {
       <main className="min-h-0 flex-1 overflow-hidden">
         {view === 'list'
           ? <ListView shown={shown} current={current} party={!query && allDone(docs) && collapsed.has('done')} query={query} select={select} openLink={openLink} hidden={hidden} toggleGroup={toggleGroup} toggleAll={toggleAll}
-              actions={current && <DocActions doc={current} root={root} notify={notify} open={menuOpen} onOpenChange={setMenuOpen} />} />
-          : <KanbanView shown={shown} openFull={(d) => { select(d); setView('list'); }} openLink={openLink} root={root} notify={notify} />}
+              actions={current && <DocActions doc={current} ctx={ctx} open={menuOpen} onOpenChange={setMenuOpen} />} />
+          : <KanbanView shown={shown} openFull={(d) => { select(d); setView('list'); }} openLink={openLink} ctx={ctx} />}
       </main>
       <Toast toast={toast} close={() => setToast(null)} />
     </div>
@@ -497,7 +511,7 @@ function ListView({ shown, current, party, query, select, openLink, hidden, togg
           <article className="mx-auto max-w-3xl px-8 py-6">
             <div className="mb-6 flex flex-wrap items-center gap-2 border-b pb-4">
               <KindBadge kind={current.kind} />
-              <StatusBadge status={current.status} via={current.via} />
+              <StatusBadge doc={current} />
               <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={current.path}>{current.path}</span>
               {actions}
             </div>
@@ -513,8 +527,8 @@ function ListView({ shown, current, party, query, select, openLink, hidden, togg
 
 // Cards open in a side panel (GitHub Projects / Linear peek): the board stays in view,
 // ↑↓ or j/k step through the column, "Open in list" leaves the board, Esc closes.
-function KanbanView({ shown, openFull, openLink, root, notify }: {
-  shown: Doc[]; openFull: (d: Doc) => void; openLink: (href: string) => boolean; root: string; notify: Notify;
+function KanbanView({ shown, openFull, openLink, ctx }: {
+  shown: Doc[]; openFull: (d: Doc) => void; openLink: (href: string) => boolean; ctx: Ctx;
 }) {
   const [peekPath, setPeekPath] = useState<string>();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -534,7 +548,7 @@ function KanbanView({ shown, openFull, openLink, root, notify }: {
     else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
     else if (e.key === 'o') openFull(peek);
     else if (e.key === 'a') { e.preventDefault(); setMenuOpen(true); }
-    else if (e.key === 'x') actions(peek, root, notify)[0].run();
+    else if (e.key === 'x') actions(peek, ctx).find((a) => a.key === 'x')?.run();
   });
   const open = !!peek;
   useEffect(() => {
@@ -582,7 +596,7 @@ function KanbanView({ shown, openFull, openLink, root, notify }: {
                     >
                       <CardHeader className="flex items-start gap-1 px-3">
                         <CardTitle className="flex-1 text-sm leading-snug">{d.title}</CardTitle>
-                        <DocActions doc={d} root={root} notify={notify} compact />
+                        <DocActions doc={d} ctx={ctx} compact />
                       </CardHeader>
                       <CardContent className="flex flex-col gap-2 px-3">
                         <div className="flex items-center gap-2">
@@ -607,7 +621,7 @@ function KanbanView({ shown, openFull, openLink, root, notify }: {
               <SheetHeader className="gap-3 border-b p-4 pr-12">
                 <div className="flex flex-wrap items-center gap-2">
                   <KindBadge kind={peek.kind} />
-                  <StatusBadge status={peek.status} via={peek.via} />
+                  <StatusBadge doc={peek} />
                   <Progress body={peek.body} />
                 </div>
                 <SheetTitle className="text-lg leading-snug">{peek.title}</SheetTitle>
@@ -617,7 +631,7 @@ function KanbanView({ shown, openFull, openLink, root, notify }: {
                   <IconButton label="Next card (j)" onClick={() => step(1)}><ChevronDown className="size-4" /></IconButton>
                   <span className="text-xs text-muted-foreground tabular-nums">{at + 1} of {column.length} in {LABELS[peek.status]}</span>
                   <div className="ml-auto flex items-center gap-1">
-                    <DocActions doc={peek} root={root} notify={notify} open={menuOpen} onOpenChange={setMenuOpen} />
+                    <DocActions doc={peek} ctx={ctx} open={menuOpen} onOpenChange={setMenuOpen} />
                     <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => openFull(peek)}>
                       <Maximize2 className="size-3.5" />Open in list
                     </Button>

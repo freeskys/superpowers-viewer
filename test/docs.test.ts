@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { executePrompt, linkSpecs, loadDocs, parseStatus, sortDocs, stepVisible, type Status } from '../src/docs.js';
+import { executePrompt, linkSpecs, primaryAction, loadDocs, parseStatus, sortDocs, stepVisible, type Status } from '../src/docs.js';
 import { wrap, fit } from '../src/tui.js';
 import { makeRepo } from './fixture.js';
 
@@ -83,7 +83,7 @@ test('executePrompt asks for the Status line and checkboxes that spview reads', 
 });
 
 test('linkSpecs: a spec with no status of its own takes it from the plans linked to it', () => {
-  const doc = (kind: 'plan' | 'spec', name: string, body: string) => ({ kind, name, body, status: parseStatus(body), via: undefined as string[] | undefined });
+  const doc = (kind: 'plan' | 'spec', name: string, body: string) => ({ kind, name, body, status: parseStatus(body), plans: undefined as string[] | undefined, fromPlan: undefined as boolean | undefined });
   const docs = linkSpecs([
     doc('spec', 'a-design.md', '# A\n\nNo status here.'),
     doc('plan', 'a.md', '# A plan\n\n**Spec:** [design](../specs/a-design.md)\n\n- [x] one\n- [ ] two'), // in progress, links the spec
@@ -94,12 +94,27 @@ test('linkSpecs: a spec with no status of its own takes it from the plans linked
     doc('spec', 'e-design.md', '# E\n\nsee xa.md and a.mdx'), // partial filenames are not links
     doc('spec', 'f-design.md', 'plans: a.md, b.md'), // in progress + done
   ]);
-  const by = Object.fromEntries(docs.map((d) => [d.name, [d.status, d.via?.join(',')]]));
+  const by = Object.fromEntries(docs.map((d) => [d.name, [d.status, d.fromPlan && d.plans?.join(',')]]));
   assert.deepEqual(by['a-design.md'], ['in-progress', 'a.md']);
   assert.deepEqual(by['b-design.md'], ['done', 'b.md']);
   assert.deepEqual(by['c-design.md'], ['todo', undefined]);
+  assert.deepEqual(docs.find((d) => d.name === 'c-design.md')!.plans, ['a.md']); // linked even with its own status
   assert.deepEqual(by['d-design.md'], ['unknown', undefined]);
   assert.deepEqual(by['e-design.md'], ['unknown', undefined]);
   assert.deepEqual(by['f-design.md'], ['in-progress', 'a.md,b.md']);
   assert.equal(linkSpecs([doc('spec', 's.md', '# S'), doc('plan', 'p.md', '[s](s.md)')])[0].status, 'todo'); // a linked plan with no progress yet
+});
+
+test('primaryAction: execute a plan; a spec opens its plan, else creates one, unless it is already done', () => {
+  type D = { kind: 'plan' | 'spec'; name: string; status: Status; plans?: string[] };
+  const old: D = { kind: 'plan', name: '2026-01-01-p.md', status: 'done' };
+  const open: D = { kind: 'plan', name: '2026-01-02-p.md', status: 'todo' };
+  const newest: D = { kind: 'plan', name: '2026-01-03-p.md', status: 'done' };
+  const docs = [old, open, newest];
+  assert.deepEqual(primaryAction(old, docs), { kind: 'execute' });
+  assert.deepEqual(primaryAction({ kind: 'spec', name: 's.md', status: 'todo', plans: [old.name, open.name, newest.name] }, docs), { kind: 'open', plan: open }); // unfinished first
+  assert.deepEqual(primaryAction({ kind: 'spec', name: 's.md', status: 'done', plans: [old.name, newest.name] }, docs), { kind: 'open', plan: newest }); // then newest
+  assert.deepEqual(primaryAction({ kind: 'spec', name: 's.md', status: 'todo' }, docs), { kind: 'create' });
+  assert.equal(primaryAction({ kind: 'spec', name: 's.md', status: 'done' }, docs), null);
+  assert.deepEqual(primaryAction({ kind: 'spec', name: 's.md', status: 'unknown', plans: ['gone.md'] }, docs), { kind: 'create' }); // a stale link is no plan
 });

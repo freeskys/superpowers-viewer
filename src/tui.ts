@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { watch, type FSWatcher } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { allDone, executePrompt, filterDocs, loadDocs, readPrompt, ALL_DONE, progress, stepVisible, DEFAULT_COLLAPSED, KANBAN, LABELS, ORDER, type Doc, type Status } from './docs.js';
+import { allDone, executePrompt, filterDocs, loadDocs, primaryAction, readPrompt, ALL_DONE, progress, stepVisible, DEFAULT_COLLAPSED, KANBAN, LABELS, ORDER, type Doc, type Status } from './docs.js';
 
 type Style = (s: string) => string;
 interface Line { text: string; style: Style; cont?: boolean } // cont: soft-wrapped continuation of the line above
@@ -176,13 +176,26 @@ export function run(root: string, initialDocs: Doc[], io: IO = { input: process.
   const current = (): Doc | undefined => (st.mode === 'list' ? shown()[st.sel] : columns()[st.col]?.docs[st.row]);
   const rel = (d: Doc) => relative(root, d.path) || d.path;
   const put = (what: string, text: string) => { st.copied = { what, where: copy(text), text }; };
-  const ACTIONS: Action[] = [
-    { key: 'x', label: '', run: (d) => put(d.kind === 'plan' ? 'Execute-plan prompt' : 'Create-plan prompt', executePrompt(d, rel(d), resolve(d.path))) },
-    { key: 'p', label: 'Copy path', run: (d) => put('Path', rel(d)) },
-    { key: 'y', label: 'Copy "read this doc" prompt', run: (d) => put('Read prompt', readPrompt(rel(d))) },
-    { key: 'e', label: 'Open in $EDITOR', run: (d) => edit(d) },
-  ];
-  const actionLabel = (a: Action, d: Doc) => a.label || (d.kind === 'plan' ? 'Execute plan: copy prompt for your agent' : 'Create plan: copy prompt for your agent');
+  // The menu for a doc: its main action (x), when it has one, then the fixed ones.
+  function actionsFor(d: Doc): Action[] {
+    const p = primaryAction(d, all);
+    const prompt = (what: string) => (doc: Doc) => put(what, executePrompt(doc, rel(doc), resolve(doc.path)));
+    const main: Action[] = !p ? []
+      : p.kind === 'execute' ? [{ key: 'x', label: 'Execute plan: copy prompt for your agent', run: prompt('Execute-plan prompt') }]
+      : p.kind === 'create' ? [{ key: 'x', label: 'Create plan: copy prompt for your agent', run: prompt('Create-plan prompt') }]
+      : [{ key: 'x', label: `Open plan: ${p.plan.title}`, run: () => openDoc(p.plan) }];
+    return [
+      ...main,
+      { key: 'p', label: 'Copy path', run: (doc) => put('Path', rel(doc)) },
+      { key: 'y', label: 'Copy "read this doc" prompt', run: (doc) => put('Read prompt', readPrompt(rel(doc))) },
+      { key: 'e', label: 'Open in $EDITOR', run: (doc) => edit(doc) },
+    ];
+  }
+  const items = () => { const d = current(); return d ? actionsFor(d) : []; };
+  const mainHint = (d: Doc): [string, string][] => {
+    const p = primaryAction(d, all);
+    return p ? [['x', p.kind === 'execute' ? 'execute plan' : p.kind === 'create' ? 'create plan' : 'open plan']] : [];
+  };
   const shown = () => filterDocs(all, st.query);
   const hidden = (): ReadonlySet<Status> => (st.query ? new Set() : st.collapsed);
   const columns = () => KANBAN.map((status) => ({ status, docs: shown().filter((d) => d.status === status) }))
@@ -256,7 +269,7 @@ export function run(root: string, initialDocs: Doc[], io: IO = { input: process.
     st.page = Math.max(1, ch - 1);
     st.scroll = clamp(st.scroll, 0, max);
     const pos = !max ? 'All' : st.scroll === 0 ? 'Top' : st.scroll === max ? 'Bot' : `${Math.round((100 * st.scroll) / max)}%`;
-    const title = doc ? fit(` ${doc.kind} · ${LABELS[doc.status]}${doc.via ? ' (from plan)' : ''} · ${doc.name}`, w - pos.length - 2) + ' ' + pos + ' ' : '';
+    const title = doc ? fit(` ${doc.kind} · ${LABELS[doc.status]}${doc.fromPlan ? ' (from plan)' : ''} · ${doc.name}`, w - pos.length - 2) + ' ' + pos + ' ' : '';
     Object.assign(st, { paneW: w, paneH: ch, paneLines: content });
     const sel = st.drag?.moved ? ordered(st.drag) : undefined;
     const rows = [paneTitle(title, w, focused)];
@@ -346,8 +359,8 @@ export function run(root: string, initialDocs: Doc[], io: IO = { input: process.
 
   function menuView(W: number, h: number): string[] {
     const d = current()!;
-    const items = ACTIONS.map((a, i) => ({ text: ` ${i === st.menu ? '›' : ' '} ${a.key}  ${actionLabel(a, d)} `, style: i === st.menu ? S.focus : S.id }));
-    const lines: Line[] = [{ text: `Actions · ${d.title}`, style: S.head }, { text: rel(d), style: S.dim }, { text: '', style: S.id }, ...items];
+    const rows = actionsFor(d).map((a, i) => ({ text: ` ${i === st.menu ? '›' : ' '} ${a.key}  ${a.label} `, style: i === st.menu ? S.focus : S.id }));
+    const lines: Line[] = [{ text: `Actions · ${d.title}`, style: S.head }, { text: rel(d), style: S.dim }, { text: '', style: S.id }, ...rows];
     st.menuTop = 2 + Math.max(0, Math.floor((h - lines.length) / 2)) + 3; // header row + centring + title lines
     return centered(lines, W, h);
   }
@@ -374,9 +387,9 @@ export function run(root: string, initialDocs: Doc[], io: IO = { input: process.
     if (st.typing) return fit(` /${st.query}▏`, W - hw) + hints([['enter', 'keep'], ['esc', 'clear']], hw);
     if (st.help || st.copied) return hints([['any key', 'close']], W);
     if (st.flash) return S.key(fit(` ${st.flash}`, W));
-    if (st.menu >= 0) return hints([['↑↓', 'move'], ['enter', 'run'], ['x p y e', 'pick'], ['esc', 'close']], W);
+    if (st.menu >= 0) return hints([['↑↓', 'move'], ['enter', 'run'], [items().map((a) => a.key).join(' '), 'pick'], ['esc', 'close']], W);
     const d = current();
-    const common: [string, string][] = [...(d ? [['x', d.kind === 'plan' ? 'execute plan' : 'create plan'] as [string, string]] : []), ['a', 'actions'], ['/', 'filter'], ['e', 'edit'], ['?', 'help'], ['q', 'quit']];
+    const common: [string, string][] = [...(d ? mainHint(d) : []), ['a', 'actions'], ['/', 'filter'], ['e', 'edit'], ['?', 'help'], ['q', 'quit']];
     if (st.query) common.unshift(['esc', 'clear filter']);
     if (st.mode === 'kanban' && st.peek) return hints([['↑↓', 'next card'], ['PgUp/PgDn', 'scroll'], ['o', 'open in list'], ['esc', 'close'], ...common], W);
     if (st.mode === 'kanban') return hints([['←→↑↓', 'move'], ['enter', 'preview'], ['o', 'open in list'], ...common], W);
@@ -411,6 +424,16 @@ export function run(root: string, initialDocs: Doc[], io: IO = { input: process.
     if (d) { st.sel = shown().indexOf(d); st.scroll = 0; st.follow = true; st.collapsed.delete(d.status); } // reveal its group
     st.mode = 'list';
   }
+  // Jump to a doc in list view, wherever it is: clears a filter that hides it and unfolds its group.
+  function openDoc(d: Doc): void {
+    if (!shown().includes(d)) setQuery('');
+    st.collapsed.delete(d.status);
+    st.mode = 'list';
+    st.peek = false;
+    select(shown().indexOf(d));
+    st.focus = 'doc';
+  }
+
   function select(i: number): void {
     const n = clamp(i, 0, shown().length - 1);
     if (n !== st.sel) st.scroll = 0;
@@ -468,7 +491,7 @@ export function run(root: string, initialDocs: Doc[], io: IO = { input: process.
     if (st.menu >= 0 && ev.mouse === 'click') {
       const i = ev.y - st.menuTop;
       st.menu = -1;
-      return i >= 0 && i < ACTIONS.length ? runAction(i) : render();
+      return i >= 0 && i < items().length ? runAction(i) : render();
     }
     if (st.menu >= 0) return;
     if (st.copied) { st.copied = null; return render(); }
@@ -528,8 +551,10 @@ export function run(root: string, initialDocs: Doc[], io: IO = { input: process.
 
   function runAction(i: number): void {
     const d = current();
-    if (d) ACTIONS[i].run(d);
-    if (ACTIONS[i].key !== 'e') render(); // edit renders after the editor exits
+    const a = d && actionsFor(d)[i];
+    if (!a) return;
+    a.run(d);
+    if (a.key !== 'e') render(); // edit renders after the editor exits
   }
 
   function onKey(k: string): void {
@@ -539,9 +564,10 @@ export function run(root: string, initialDocs: Doc[], io: IO = { input: process.
     if (st.help) { st.help = false; return render(); }
     if (st.copied) { st.copied = null; return render(); }
     if (st.menu >= 0) {
-      const pick = ACTIONS.findIndex((a) => a.key === k);
-      if (k === 'up' || k === 'k') st.menu = (st.menu + ACTIONS.length - 1) % ACTIONS.length;
-      else if (k === 'down' || k === 'j' || k === 'tab') st.menu = (st.menu + 1) % ACTIONS.length;
+      const list = items();
+      const pick = list.findIndex((a) => a.key === k);
+      if (k === 'up' || k === 'k') st.menu = (st.menu + list.length - 1) % list.length;
+      else if (k === 'down' || k === 'j' || k === 'tab') st.menu = (st.menu + 1) % list.length;
       else if (k === 'return' || k === 'space' || pick >= 0) { const i = pick >= 0 ? pick : st.menu; st.menu = -1; return runAction(i); }
       else if (k === 'escape' || k === 'q' || k === 'a') st.menu = -1;
       else return;
@@ -564,7 +590,7 @@ export function run(root: string, initialDocs: Doc[], io: IO = { input: process.
     else if (k === 'r') { if (!reload()) return; }
     else if (k === 'e') return edit();
     else if (k === 'a') { if (!current()) return; st.menu = 0; }
-    else if (k === 'x') { if (!current()) return; return runAction(0); } // the doc's primary action, without the menu
+    else if (k === 'x') { if (items()[0]?.key !== 'x') return; return runAction(0); } // the doc's main action, without the menu
     else if (k === '1' || k === '2' || k === 'tab' || k === 'v') {
       const want = k === '1' ? 'list' : k === '2' ? 'kanban' : st.mode === 'list' ? 'kanban' : 'list';
       if (want === st.mode) return;

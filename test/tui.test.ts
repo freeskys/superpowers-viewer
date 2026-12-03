@@ -469,11 +469,11 @@ test('action menu: open with a, pick by letter, arrows, enter, click; confirmati
 
 test('action menu on a spec card in kanban copies the write-plan prompt', () => {
   const t = start();
-  t.press('2', K.right); // from Alpha (In Progress) to Done: Gamma Spec
+  t.press('2', K.right, K.right); // from Alpha (In Progress) to No Status: Delta, a spec with no plan
   t.press('a');
   assert.match(t.screen(), /Create plan: copy prompt/);
   t.press(K.enter);
-  assert.match(t.copied[0], /superpowers:writing-plans .*2026-01-03-gamma\.md/);
+  assert.match(t.copied[0], /superpowers:writing-plans .*2026-01-04-delta\.md/);
 });
 
 test('reload keeps the kanban cursor on a card whose status changed', () => {
@@ -585,10 +585,10 @@ test('x runs the primary action directly: execute a plan, create a plan from a s
   t.press('x');
   assert.match(t.copied[0], /subagent-driven-development to implement the plan at .*alpha\.md/);
   assert.match(t.screen(), /Execute-plan prompt copied/);
-  t.press('z', '2', K.right); // close, then kanban: Done column, Gamma Spec
+  t.press('z', '2', K.right, K.right); // close, then kanban: No Status column, Delta spec (no plan)
   assert.match(footer(t.screen()), /x create plan/);
   t.press('x');
-  assert.match(t.copied[1], /writing-plans to write the implementation plan for the spec at .*gamma\.md/);
+  assert.match(t.copied[1], /writing-plans to write the implementation plan for the spec at .*delta\.md/);
   assert.match(t.screen(), /Create-plan prompt copied/);
 });
 
@@ -607,4 +607,32 @@ test('a spec without a status line follows its plan, live, and says so', async (
   for (let i = 0; i < 40 && !t.screen().includes('Done (from plan)'); i++) await new Promise((r) => setTimeout(r, 50));
   assert.match(titles(t.screen()), /spec · Done \(from plan\)/); // the cursor stayed on the spec as it moved group
   t.press('q');
+});
+
+test('x on a spec with a plan opens the plan; a done spec without one has no main action', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spview-open-'));
+  fs.mkdirSync(path.join(root, 'docs/superpowers/plans'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'docs/superpowers/specs'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'docs/superpowers/specs/2026-01-01-x-design.md'), '# X Design\n');
+  fs.writeFileSync(path.join(root, 'docs/superpowers/specs/2026-01-02-y-design.md'), '# Y Design\n\n> **Status: IMPLEMENTED.**\n');
+  fs.writeFileSync(path.join(root, 'docs/superpowers/plans/2026-01-01-x.md'), '# X Plan\n\n**Spec:** 2026-01-01-x-design.md\n\n- [ ] one\n');
+  const t = start(root);
+  t.press('j'); // X Design (Todo, from its plan)
+  assert.match(titles(t.screen()), /x-design/);
+  assert.match(footer(t.screen()), /x open plan/);
+  t.press('a');
+  assert.match(t.screen(), /x\s+Open plan: X Plan/);
+  assert.doesNotMatch(t.screen(), /Create plan/);
+  t.press('x');
+  assert.match(titles(t.screen()), /plan · Todo · 2026-01-01-x\.md/);
+  assert.match(footer(t.screen()), /↑↓ scroll/); // opened with the doc focused
+
+  t.press('2', K.right, K.right); // kanban: Done column, Y Design
+  assert.doesNotMatch(footer(t.screen()), /x (create|open|execute)/);
+  t.press('x'); // nothing to do
+  t.press('a');
+  assert.doesNotMatch(t.screen(), /Create plan|Open plan/);
+  assert.match(t.screen(), /›\s*p\s+Copy path/); // the menu starts at the first remaining item
+  t.press('p');
+  assert.equal(t.copied[0], 'docs/superpowers/specs/2026-01-02-y-design.md');
 });
