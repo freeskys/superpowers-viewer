@@ -101,4 +101,4 @@ CI runs `npm audit`, lint, format, type checks and coverage on Node 22, 24 and 2
 
 ## License
 
-MIT
+MIT License - see [LICENSE](LICENSE) file for details.
