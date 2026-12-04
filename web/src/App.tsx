@@ -998,7 +998,15 @@ function KanbanView({
           ctx.dismissToast(); // the toast lives inside the panel, which is about to go
         }}
       >
-        <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-2xl">
+        <SheetContent
+          side="right"
+          className="w-full gap-0 p-0 sm:max-w-2xl"
+          // Radix focuses the first button, "Previous card", whose tooltip opens on focus. Focus the panel instead.
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            (e.currentTarget as HTMLElement).focus();
+          }}
+        >
           {peek && (
             <>
               <SheetHeader className="gap-3 border-b p-4 pr-12">
