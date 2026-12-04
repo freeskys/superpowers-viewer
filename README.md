@@ -34,12 +34,15 @@
 
 ```sh
 npm install -g superpowers-viewer   # Node 22 or later
+npx superpowers-viewer              # or try it without installing
 cd my-repo && spview                # terminal viewer
 spview --web [--port 8080]          # web viewer, local only (127.0.0.1, default port 4747)
 spview ../other-repo                # another repository
 spview | cat                        # plain list for scripts: status, kind, path, title
 NO_COLOR=1 spview                   # without colours
 ```
+
+Getting `EACCES` on install? Don't use `sudo`; install Node with [nvm](https://github.com/nvm-sh/nvm) or follow [npm's fix](https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally).
 
 Or paste this into your coding agent:
 
