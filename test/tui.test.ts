@@ -30,8 +30,8 @@ const wheel = (dir: 'up' | 'down', x: number, y: number) => `\x1b[<${dir === 'up
 const click = (x: number, y: number) => `\x1b[<0;${x};${y}M\x1b[<0;${x};${y}m`;
 const strip = (s: string) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
 
-// unfold: most tests predate Done being folded by default, so start with every group open.
-function start(root = makeRepo(), cols = 100, rows = 20, unfold = true) {
+// list/unfold: most tests predate kanban being the default view and Done being folded, so start in the list with every group open.
+function start(root = makeRepo(), cols = 100, rows = 20, unfold = true, list = true) {
   let buf = '';
   const input = Object.assign(new EventEmitter(), {
     setRawMode: () => input,
@@ -58,6 +58,7 @@ function start(root = makeRepo(), cols = 100, rows = 20, unfold = true) {
     },
   };
   run(root, loadDocs(root), io);
+  if (list) input.emit('data', Buffer.from('1'));
   if (unfold) input.emit('data', Buffer.from('C'));
   return {
     root,
@@ -354,7 +355,7 @@ test('kanban preview pane: open, follow the cursor, scroll, close', () => {
   t.press('2', K.enter);
   let s = t.screen();
   assert.match(titles(s), /plan · In Progress · 2026-01-01-alpha\.md\s+Top/);
-  assert.match(s, /# Alpha Plan/); // body beside the board
+  assert.match(s, /Alpha Plan {10}/); // body beside the board, rendered
   assert.match(footer(s), /↑↓ next card .*o open in list .*esc close/);
   assert.match(lines(s)[1], /In Progress \(1\) ›/); // board narrowed, more columns to the right
 
@@ -370,7 +371,7 @@ test('kanban preview pane: open, follow the cursor, scroll, close', () => {
   t.press(K.left);
   s = t.screen();
   assert.match(titles(s), /beta.*All/); // preview follows the cursor, scroll reset (short doc fits)
-  assert.match(s, /# Beta Plan/);
+  assert.match(s, /│ Beta Plan/);
 
   t.press(K.right, K.right);
   assert.match(lines(t.screen())[1], /‹ .*In Progress/); // columns hidden to the left
@@ -566,13 +567,65 @@ test('selectedText rejoins soft-wrapped lines and keeps real line breaks', () =>
   assert.equal(selectedText(lines, { l: 1, c: 4 }, { l: 3, c: 3 }), 'erful world\nnext');
 });
 
+test('wrap renders a Markdown preview, or keeps the source when raw', () => {
+  const md = [
+    '## Goal **now**',
+    '- [ ] open `x`',
+    '- [x] done',
+    '* item with [a link](b.md)',
+    '> quoted',
+    '---',
+    '```',
+    '# not a heading',
+    '```',
+    '| A | Long B |',
+    '|---|:-:|',
+    '| 1 | 2 |',
+    'plain *em* ~~old~~',
+    '`__init__.py` `a**b`',
+  ].join('\n');
+  assert.deepEqual(
+    wrap(md, 20, false).map((l) => l.text),
+    [
+      'Goal now',
+      '☐ open x',
+      '☑ done',
+      '• item with a link',
+      '│ quoted',
+      '─'.repeat(20),
+      '  # not a heading',
+      'A │ Long B',
+      '──┼───────',
+      '1 │ 2     ', // cells padded to the column width
+      'plain em old',
+      '__init__.py a**b', // code spans keep their text
+    ],
+  );
+  assert.deepEqual(
+    wrap(md, 80).map((l) => l.text),
+    md.split('\n'),
+  );
+});
+
+test('m toggles the doc pane between preview and raw Markdown', () => {
+  const t = start();
+  assert.doesNotMatch(t.screen(), /# Alpha Plan/);
+  t.press('m');
+  assert.match(titles(t.screen()), / · raw/);
+  assert.match(t.screen(), /# Alpha Plan/);
+  assert.match(t.screen(), /- \[x\] one/);
+  t.press('m');
+  assert.doesNotMatch(titles(t.screen()), / · raw/);
+  assert.match(t.screen(), /☑ one/);
+});
+
 test('dragging in the doc pane selects only doc text and copies it on release', () => {
   const t = start();
   const x = leftOf(t.screen(), 2).length + 3; // first column of the doc pane (after " │ ")
-  t.press(drag(x, 3, x + 3, 5)); // "# Alpha Plan", "", "- [x" — rows 3..5
-  assert.deepEqual(t.copied, ['# Alpha Plan\n\n- [x']);
+  t.press(drag(x, 3, x + 3, 5)); // "Alpha Plan", "", "☑ on" — rows 3..5 (preview)
+  assert.deepEqual(t.copied, ['Alpha Plan\n\n☑ on']);
   assert.match(footer(t.screen()), /Copied 3 lines to test clipboard/);
-  assert.ok(t.raw().includes('\x1b[7m- [x')); // highlighted in place
+  assert.ok(t.raw().includes('\x1b[7m☑ on')); // highlighted in place
   t.press('j'); // any key clears the selection and the notice
   assert.doesNotMatch(footer(t.screen()), /Copied/);
 
@@ -586,7 +639,7 @@ test('dragging past the bottom of the pane scrolls the doc', () => {
   const x = leftOf(t.screen(), 2).length + 3;
   t.press(`\x1b[<0;${x};3M`, ...Array(5).fill(`\x1b[<32;${x + 5};12M`), `\x1b[<0;${x + 5};12m`);
   assert.match(titles(t.screen()), /\d+%|Bot/);
-  assert.match(t.copied[0], /^# Alpha Plan\n/);
+  assert.match(t.copied[0], /^Alpha Plan\n/);
 });
 
 test('drag selection works in the kanban preview pane', () => {
@@ -595,7 +648,7 @@ test('drag selection works in the kanban preview pane', () => {
   const row = lines(t.screen())[2];
   const x = row.lastIndexOf('│') + 3;
   t.press(drag(x, 3, x + 6, 3));
-  assert.deepEqual(t.copied, ['# Alpha']);
+  assert.deepEqual(t.copied, ['Alpha P']);
 });
 
 function doneRepo(): string {
@@ -612,6 +665,7 @@ function doneRepo(): string {
 
 test('all docs done: list shows a celebration instead of a doc until Done is unfolded', () => {
   const t = start(doneRepo(), 100, 20, false);
+  t.press('c'); // switching to the list revealed Done (the selected card's group); fold it again
   let s = t.screen();
   assert.match(s, /🎉 🦸 🚀/);
   assert.match(s, /All Superpowers shipped!/);
@@ -633,6 +687,11 @@ test('all docs done: kanban empty columns cheer instead of "(empty)"', () => {
   assert.match(s, /🎉 Nothing left to do!/);
   assert.match(s, /🦸 All Superpowers/);
   assert.doesNotMatch(s, /\(empty\)/);
+});
+
+test('starts on the kanban board, with the cursor on the first doc', () => {
+  const t = start(makeRepo(), 100, 20, false, false);
+  assert.match(footer(t.screen()), /enter preview/); // the board's own hints
 });
 
 test('kanban keeps "(empty)" while work remains', () => {

@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { watch, type FSWatcher } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import {
   allDone,
   executePrompt,
@@ -17,6 +16,7 @@ import {
   ORDER,
   type Doc,
   type Status,
+  watchDocs,
 } from './docs.js';
 
 type Style = (s: string) => string;
@@ -75,6 +75,7 @@ const HELP: [string, string][] = [
   ['/', 'filter by title or filename   (esc clears)'],
   ['x', 'plan: execute it · spec: create its plan (copies a prompt)'],
   ['a', 'actions: the above, copy path or prompt, edit'],
+  ['m', 'doc: toggle rendered preview / raw Markdown'],
   ['e', 'open doc in $EDITOR'],
   ['r', 'reload from disk (files are also watched)'],
   ['?', 'toggle this help'],
@@ -90,28 +91,96 @@ const HELP: [string, string][] = [
 export const fit = (s: string, w: number): string =>
   w <= 0 ? '' : s.length > w ? s.slice(0, w - 1) + '…' : s.padEnd(w);
 
-// Word-wraps Markdown to width w, tagging each visual line with a line-level style.
-export function wrap(body: string, w: number): Line[] {
-  const out: Line[] = [];
+type Block = { text: string; style: Style };
+
+// Raw view: the Markdown source as written, coloured per line.
+function source(body: string): Block[] {
   let code = false;
-  for (const raw of body.split('\n')) {
-    const fence = FENCE.test(raw);
+  return body.split('\n').map((text) => {
+    const fence = FENCE.test(text);
     if (fence) code = !code;
     const style =
       fence || code
         ? S.dim
-        : /^#{1,6} /.test(raw)
+        : /^#{1,6} /.test(text)
           ? S.head
-          : /^\s*>/.test(raw)
+          : /^\s*>/.test(text)
             ? S.gray
-            : /^\s*[-*] \[[xX]\]/.test(raw)
+            : /^\s*[-*+] \[[xX]\]/.test(text)
               ? S.dim
               : S.id;
-    let rest = raw.replace(/\t/g, '  ');
+    return { text, style };
+  });
+}
+
+// Inline Markdown markers dropped: links keep their text, emphasis and code keep their content.
+// shortcut: no inline styling (would break width and selection maths); add styled spans if users ask.
+// Code spans keep their text untouched: `src/__init__.py` must not lose its underscores.
+const inline = (s: string) =>
+  s
+    .split(/(`[^`]+`)/)
+    .map((part, i) =>
+      i % 2
+        ? part.slice(1, -1)
+        : part
+            .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+            .replace(/(\*\*|__|~~)(.+?)\1/g, '$2')
+            .replace(/(^|[^\w*])\*([^*\s][^*]*?)\*/g, '$1$2'),
+    )
+    .join('');
+
+const isRow = (l: string) => /^\s*\|.*\|\s*$/.test(l);
+const cells = (l: string) =>
+  l
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split('|')
+    .map((c) => inline(c.trim()));
+
+// Preview: Markdown rendered for the terminal: markers removed, bullets, checkboxes, quote bars, aligned tables.
+function preview(body: string, w: number): Block[] {
+  const out: Block[] = [];
+  const lines = body.split('\n');
+  let code = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    let m: RegExpMatchArray | null;
+    if (FENCE.test(l)) code = !code;
+    else if (code) out.push({ text: '  ' + l, style: S.dim });
+    else if (isRow(l)) {
+      const rows: string[][] = [];
+      for (; i < lines.length && isRow(lines[i]); i++) rows.push(cells(lines[i]));
+      i--;
+      const rule = (r: string[]) => r.every((c) => /^:?-+:?$/.test(c));
+      const widths = rows[0].map((_, c) => Math.max(...rows.filter((r) => !rule(r)).map((r) => (r[c] ?? '').length)));
+      rows.forEach((r, n) =>
+        out.push(
+          rule(r)
+            ? { text: widths.map((x) => '─'.repeat(x)).join('─┼─'), style: S.gray }
+            : { text: widths.map((x, c) => (r[c] ?? '').padEnd(x)).join(' │ '), style: n === 0 ? S.bold : S.id },
+        ),
+      );
+    } else if ((m = l.match(/^#{1,6} +(.*)/))) out.push({ text: inline(m[1]), style: S.head });
+    else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) out.push({ text: '─'.repeat(w), style: S.gray });
+    else if ((m = l.match(/^\s*> ?(.*)/))) out.push({ text: '│ ' + inline(m[1]), style: S.gray });
+    else if ((m = l.match(/^(\s*)[-*+] \[([ xX])\] +(.*)/)))
+      out.push({ text: `${m[1]}${m[2] === ' ' ? '☐' : '☑'} ${inline(m[3])}`, style: m[2] === ' ' ? S.id : S.dim });
+    else if ((m = l.match(/^(\s*)[-*+] +(.*)/))) out.push({ text: `${m[1]}• ${inline(m[2])}`, style: S.id });
+    else out.push({ text: inline(l), style: S.id });
+  }
+  return out;
+}
+
+// Word-wraps Markdown to width w, as the raw source or as a rendered preview.
+export function wrap(body: string, w: number, raw = true): Line[] {
+  const out: Line[] = [];
+  for (const { text, style } of raw ? source(body) : preview(body, w)) {
+    const flat = text.replace(/\t/g, '  ');
+    let rest = flat;
     do {
       let cut = rest.length <= w ? rest.length : rest.lastIndexOf(' ', w);
       if (cut <= 0) cut = Math.min(w, rest.length);
-      out.push({ text: rest.slice(0, cut), style, cont: rest !== raw.replace(/\t/g, '  ') });
+      out.push({ text: rest.slice(0, cut), style, cont: rest !== flat });
       rest = rest.slice(cut).replace(/^ /, '');
     } while (rest.length);
   }
@@ -254,6 +323,7 @@ export function run(
     query: '',
     typing: false,
     help: false,
+    raw: false, // doc pane shows the Markdown source instead of the preview
     collapsed: new Set<Status>(DEFAULT_COLLAPSED), // list: folded status groups (ignored while filtering)
     leftW: 0,
     colW: 1,
@@ -386,7 +456,7 @@ export function run(
   // A doc in a w×h pane: title bar (kind · status · file + position) over its scrolled body. Uses st.scroll.
   function docPane(doc: Doc | undefined, w: number, h: number, focused: boolean): string[] {
     const ch = h - 1;
-    const content = doc ? wrap(doc.body, w) : [];
+    const content = doc ? wrap(doc.body, w, st.raw) : [];
     const max = Math.max(0, content.length - ch);
     st.page = Math.max(1, ch - 1);
     st.scroll = clamp(st.scroll, 0, max);
@@ -399,7 +469,7 @@ export function run(
           : `${Math.round((100 * st.scroll) / max)}%`;
     const title = doc
       ? fit(
-          ` ${doc.kind} · ${LABELS[doc.status]}${doc.fromPlan ? ' (from plan)' : ''} · ${doc.name}`,
+          ` ${doc.kind} · ${LABELS[doc.status]}${doc.fromPlan ? ' (from plan)' : ''} · ${doc.name}${st.raw ? ' · raw' : ''}`,
           w - pos.length - 2,
         ) +
         ' ' +
@@ -608,12 +678,23 @@ export function run(
     if (st.query) common.unshift(['esc', 'clear filter']);
     if (st.mode === 'kanban' && st.peek)
       return hints(
-        [['↑↓', 'next card'], ['PgUp/PgDn', 'scroll'], ['o', 'open in list'], ['esc', 'close'], ...common],
+        [
+          ['↑↓', 'next card'],
+          ['PgUp/PgDn', 'scroll'],
+          ['m', st.raw ? 'preview' : 'raw'],
+          ['o', 'open in list'],
+          ['esc', 'close'],
+          ...common,
+        ],
         W,
       );
     if (st.mode === 'kanban')
       return hints([['←→↑↓', 'move'], ['enter', 'preview'], ['o', 'open in list'], ...common], W);
-    if (st.focus === 'doc') return hints([['↑↓', 'scroll'], ['PgUp/PgDn', 'page'], ['←', 'list'], ...common], W);
+    if (st.focus === 'doc')
+      return hints(
+        [['↑↓', 'scroll'], ['m', st.raw ? 'preview' : 'raw'], ['PgUp/PgDn', 'page'], ['←', 'list'], ...common],
+        W,
+      );
     return hints([['↑↓', 'select'], ['→', 'read'], ['c/C', 'fold'], ['2', 'kanban'], ...common], W);
   }
 
@@ -871,6 +952,7 @@ export function run(
     else if (k === 'r') {
       if (!reload()) return;
     } else if (k === 'e') return edit();
+    else if (k === 'm') st.raw = !st.raw;
     else if (k === 'a') {
       if (!current()) return;
       st.menu = 0;
@@ -921,28 +1003,13 @@ export function run(
   }
 
   // Live refresh: agents tick checkboxes and edit Status lines while the viewer is open.
-  let timer: NodeJS.Timeout | undefined;
-  const watchers: FSWatcher[] = [];
-  for (const dir of ['plans', 'specs']) {
-    try {
-      watchers.push(
-        watch(join(root, 'docs/superpowers', dir), () => {
-          clearTimeout(timer);
-          timer = setTimeout(() => {
-            if (reload()) render();
-          }, 150); // editors write in bursts
-          timer.unref();
-        }).unref(),
-      );
-    } catch {
-      /* the directory may not exist */
-    }
-  }
+  const unwatch = watchDocs(root, () => {
+    if (reload()) render();
+  });
 
   const restore = () => out.write(LEAVE_SCREEN);
   function quit(msg?: string): void {
-    clearTimeout(timer);
-    for (const w of watchers) w.close();
+    unwatch();
     restore();
     io.input.setRawMode(false);
     if (msg) console.error(msg);
@@ -959,5 +1026,6 @@ export function run(
     render();
   });
   out.write(ENTER_SCREEN);
+  toKanban(); // the board is the default view
   render();
 }

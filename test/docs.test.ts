@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   executePrompt,
   linkSpecs,
@@ -8,6 +11,7 @@ import {
   parseStatus,
   sortDocs,
   stepVisible,
+  watchDocs,
   type Status,
 } from '../src/docs.js';
 import { wrap, fit } from '../src/tui.js';
@@ -155,4 +159,76 @@ test('primaryAction: execute a plan; a spec opens its plan, else creates one, un
   assert.deepEqual(primaryAction({ kind: 'spec', name: 's.md', status: 'unknown', plans: ['gone.md'] }, docs), {
     kind: 'create',
   }); // a stale link is no plan
+});
+
+// Repeats write() until onChange fires (5 s limit). fs.watch events are asynchronous, and macOS drops events
+// that land while a watcher is starting, so a single write could be missed even when the folder is watched.
+async function changes(hits: () => number, write: () => void) {
+  const before = hits();
+  for (let t = 0; t < 5000; t += 250) {
+    write();
+    await new Promise((r) => setTimeout(r, 250));
+    if (hits() > before) return;
+  }
+  throw new Error('no change event');
+}
+
+// Waits 300 ms after starting: macOS drops events that land while a new watcher is starting, and a folder
+// created in that window would be a one-off event no retry can repeat.
+async function watched(root: string) {
+  let n = 0;
+  const stop = watchDocs(root, () => n++);
+  await new Promise((r) => setTimeout(r, 300));
+  return { hits: () => n, stop };
+}
+
+test('watchDocs picks up a plans folder created after watching started', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spview-watch-'));
+  const specs = path.join(root, 'docs/superpowers/specs');
+  fs.mkdirSync(specs, { recursive: true }); // brainstorming wrote the spec; no plans/ yet
+  fs.writeFileSync(path.join(specs, '2026-01-01-x-design.md'), '# X\n');
+  const w = await watched(root);
+  try {
+    const plan = path.join(root, 'docs/superpowers/plans/2026-01-01-x.md');
+    await changes(w.hits, () => {
+      fs.mkdirSync(path.dirname(plan), { recursive: true }); // writing-plans creates the folder and its plan
+      fs.writeFileSync(plan, '# X Plan\n\n- [ ] one\n');
+    });
+    await changes(w.hits, () => fs.writeFileSync(plan, '# X Plan\n\n- [x] one\n')); // the new folder is watched
+  } finally {
+    w.stop();
+  }
+});
+
+test('watchDocs waits for docs/superpowers itself to appear', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spview-watch-'));
+  const w = await watched(root);
+  try {
+    const spec = path.join(root, 'docs/superpowers/specs/2026-01-01-x-design.md');
+    await changes(w.hits, () => {
+      fs.mkdirSync(path.dirname(spec), { recursive: true });
+      fs.writeFileSync(spec, '# X\n');
+    });
+    await changes(w.hits, () => fs.writeFileSync(spec, '# X v2\n'));
+  } finally {
+    w.stop();
+  }
+});
+
+test('watchDocs keeps watching after the docs folder is deleted and recreated (git checkout)', async () => {
+  const root = makeRepo();
+  const base = path.join(root, 'docs/superpowers');
+  const plan = path.join(base, 'plans/2026-01-01-alpha.md');
+  const body = fs.readFileSync(plan, 'utf8');
+  const w = await watched(root);
+  try {
+    await changes(w.hits, () => fs.rmSync(base, { recursive: true, force: true }));
+    await changes(w.hits, () => {
+      fs.mkdirSync(path.dirname(plan), { recursive: true });
+      fs.writeFileSync(plan, body);
+    });
+    await changes(w.hits, () => fs.writeFileSync(plan, body + '\n- [x] more\n')); // the recreated folder is watched
+  } finally {
+    w.stop();
+  }
 });

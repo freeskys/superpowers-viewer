@@ -10,7 +10,7 @@ Format: [architecture.md](https://architecture.md/). Update this file when a mod
 superpowers-viewer/
 ├── src/                    # The CLI package (Node ≥ 22, ESM, zero runtime dependencies)
 │   ├── cli.ts              # Entry point (bin `spview`): parses flags, picks TUI / web / TSV
-│   ├── docs.ts             # loadDocs(root): reads plans/*.md and specs/*.md; re-exports status.ts
+│   ├── docs.ts             # loadDocs(root): reads plans/*.md and specs/*.md; watchDocs(root, cb); re-exports status.ts
 │   ├── status.ts           # Pure, shared with the web bundle: status parsing, ordering, filters, prompts
 │   ├── tui.ts              # Terminal UI: raw ANSI rendering, input parser, list/kanban/menus, file watching
 │   └── web.ts              # node:http server for --web: /api/docs, /api/events, /api/open, static files
@@ -70,6 +70,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 - `ORDER` (list: unfinished first, done last), `KANBAN` (columns), `DEFAULT_COLLAPSED` (Done folded), `stepVisible` (j/k skipping folded groups), `allDone` / `ALL_DONE` (empty state).
 - `executePrompt` / `readPrompt` build the prompts the action menu copies, written against the Superpowers skills: `writing-plans` for a spec; `subagent-driven-development` / `executing-plans` for a plan, asking the controller to keep the Status line and checkboxes current at the main checkout's absolute path (the file spview watches, not a worktree copy).
 - Invariant: `status.ts` uses no Node APIs, because the web bundle imports it directly.
+- `watchDocs(root, onChange)` is the live refresh shared by the TUI and the web server: one recursive `fs.watch` on `docs/superpowers/` (covers `plans/` and `specs/`, including ones created later), 150 ms debounce, `unref`'d, an `error` handler (Windows reports a deleted folder as EPERM); returns a stop function. While `docs/superpowers/` is missing it polls for it every second (a parent watcher can miss the folder appearing: macOS drops events while a watcher starts). Each event compares the folder's inode, so a folder deleted and recreated by `git checkout` is rewatched.
 
 ### 3.2. Terminal UI: `src/tui.ts`
 
@@ -78,13 +79,13 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 - Views: list (left list, right doc pane, independent scrolling), kanban (board + peek pane), help, action menu (`a`, built per doc by `actionsFor`; `x` runs `primaryAction` directly, and Open plan jumps via `openDoc`), copy confirmation, all-done empty state.
 - Text selection happens in-app inside the doc pane (drag → highlight → copy on release), so it never spans the list.
 - `IO` (`input`, `output`, `exit`, optional `copy`) is injected so tests run without a TTY or a real clipboard.
-- `fs.watch` on plans/ and specs/ (150 ms debounce, `unref`'d) reloads and keeps the cursor on the same doc.
+- `watchDocs` (in `docs.ts`) reloads on any write and keeps the cursor on the same doc.
 
 ### 3.3. Web server: `src/web.ts`
 
 - `serve(root, { port, webDir, tries, opener })` binds `127.0.0.1`, default port 4747, moving to the next port if busy.
 - `GET /api/docs` → `{ root (absolute), docs (repo-relative paths) }`, read fresh per request.
-- `GET /api/events` → server-sent events; one `change` per burst of file writes.
+- `GET /api/events` → server-sent events (`liveClients`, fed by `watchDocs`); one `change` per burst of file writes.
 - `POST /api/open` → opens a listed doc in the OS default app (`open` / `xdg-open` / `start`).
 - Everything else: static files from `dist/web`, SPA fallback to `index.html`.
 
@@ -99,7 +100,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 ## 4. Data Stores
 
 - **Markdown files** in `docs/superpowers/plans/` and `docs/superpowers/specs/` (top level, `*.md`): the only source of truth. No database, no cache.
-- **Browser `localStorage`** (web only): `spview-view`, `spview-theme`, `spview-collapsed`. UI preferences only.
+- **Browser `localStorage`** (web only): `spview-view`, `spview-theme`, `spview-collapsed`, `spview-raw` (raw Markdown instead of preview). UI preferences only.
 
 ## 5. External Integrations / APIs
 
@@ -138,7 +139,7 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 ```
 
 - Testing: `node:test` + `node:assert`, coverage via `--experimental-test-coverage` with source maps. The web UI has no automated tests; verify it in a browser.
-- TypeScript 7 compiles (`tsc`, installed as `@typescript/native`); the `typescript` package is aliased to `@typescript/typescript6`, because typescript-eslint needs the TS 6 API. Drop the alias once typescript-eslint supports TS 7.
+- TypeScript 7 compiles, installed as the alias `typescript7` and called by path (`node node_modules/typescript7/bin/tsc`): the TS 6 package also ships a `tsc` bin, so the bare name is ambiguous. The alias must not be `@typescript/native`: typescript-eslint has a peer of that name wanting TS 7.1 dev builds, which breaks `npm ci` on npm 10. The `typescript` package is aliased to `@typescript/typescript6`, because typescript-eslint needs the TS 6 API. Drop both aliases once typescript-eslint supports TS 7.
 - `overrides.postcss-selector-parser` pins `^6.1.6`: `@tailwindcss/typography` pins a vulnerable 6.0.10 (GHSA-rj75-hqrm-r3gf). Remove it when typography updates.
 - Quality: TypeScript strict; ESLint (typescript-eslint recommended, react-hooks for web/src); Prettier; React Doctor (`npx react-doctor@latest . -y`, currently 100/100).
 - shadcn CLI quirk: `npx shadcn add …` imports `cn` from the npm package `cn` and adds it as a dependency. Change the import to `@/lib/utils` and `npm uninstall cn` after every add.
@@ -148,7 +149,7 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 - Not yet published to npm.
 - Column widths assume one cell per UTF-16 unit (`fit`): CJK titles and single-unit emoji misalign. Switch to a string-width function if users hit it.
 - `parseInput` assumes the terminal never splits an escape sequence across reads.
-- The TUI styles Markdown per line (no inline bold, tables or links); the web app renders full GFM.
+- The TUI preview (`wrap(…, raw=false)`) drops inline markers instead of styling them (no inline bold/italic), and does not nest quotes or wrap table cells; the web app renders full GFM. `m` shows the raw source in both.
 - `/api/open` is refused under `npm run dev:web`, because the page origin is the Vite server.
 
 ## 10. Project Identification
@@ -165,6 +166,7 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 - **Plan**: implementation plan from writing-plans, `docs/superpowers/plans/`, `- [ ]` steps and a `**Spec:**` link; shown as `P`.
 - **Status line**: `> **Status: …**` under a doc's title; the main status signal.
 - **No Status**: a doc with neither a recognisable status nor checkboxes.
+- **Preview / raw**: the doc pane's two modes, toggled with `m`: rendered Markdown (default) or the source as written.
 - **Peek**: the kanban preview pane (TUI) or side sheet (web).
 - **Ledger**: the progress file Superpowers' executing skills keep; spview does not read it.
 - **OSC 52**: terminal escape sequence that sets the clipboard.

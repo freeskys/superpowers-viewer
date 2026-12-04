@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -7,8 +18,10 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   ChevronUp,
+  Code,
   Copy,
   Ellipsis,
+  Eye,
   FileInput,
   FilePlus,
   FileText,
@@ -62,6 +75,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 
 type View = 'list' | 'kanban';
+// Raw Markdown source instead of the rendered doc, shared by the list and the kanban side panel.
+const RawMode = createContext<readonly [boolean, (raw: boolean) => void]>([false, () => {}]);
 
 const DOT: Record<Status, string> = {
   'in-progress': 'bg-amber-500',
@@ -124,6 +139,7 @@ interface Ctx {
   docs: Doc[];
   root: string;
   notify: Notify;
+  dismissToast: () => void;
   openDoc: (d: Doc) => void;
 }
 
@@ -277,6 +293,33 @@ function DocActions({
   );
 }
 
+// Plan cards: the "Execute plan" action from the ⋯ menu as a button, without opening the card.
+function CopyExecutePrompt({ doc, ctx }: { doc: Doc; ctx: Ctx }) {
+  if (doc.status === 'done' || primaryAction(doc, ctx.docs)?.kind !== 'execute') return null;
+  const execute = actions(doc, ctx)[0]; // the main action comes first
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation(); // the card behind opens the preview
+  return (
+    <div className="flex justify-end">
+      <Button
+        variant="secondary"
+        size="sm"
+        className="h-7 gap-1.5 text-xs"
+        title={execute.hint}
+        onClick={(e) => {
+          stop(e);
+          execute.run();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') stop(e);
+        }}
+      >
+        <Play className="size-3.5" />
+        Copy Execution Prompt
+      </Button>
+    </div>
+  );
+}
+
 // Shown instead of a doc when every doc is done and the Done group is folded: nothing left to read.
 function AllDone({ onShow }: { onShow: () => void }) {
   return (
@@ -302,7 +345,9 @@ function AllDone({ onShow }: { onShow: () => void }) {
 }
 
 function Toast({ toast, close }: { toast: { message: string; text?: string } | null; close: () => void }) {
-  return (
+  // An open side panel is a modal: it paints over the page and traps focus, so the toast goes inside it.
+  const host = (toast && document.querySelector<HTMLElement>('[role="dialog"]')) || document.body;
+  return createPortal(
     <div
       role="status"
       aria-live="polite"
@@ -332,7 +377,8 @@ function Toast({ toast, close }: { toast: { message: string; text?: string } | n
           )}
         </div>
       )}
-    </div>
+    </div>,
+    host,
   );
 }
 
@@ -344,7 +390,7 @@ export function App() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
-  const [view, setView] = useState<View>(() => (localStorage.getItem('spview-view') as View) || 'list');
+  const [view, setView] = useState<View>(() => (localStorage.getItem('spview-view') as View) || 'kanban');
   const [selected, setSelected] = useState(hashPath);
   const [collapsed, setCollapsed] = useState(savedCollapsed);
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
@@ -390,6 +436,11 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('spview-view', view);
   }, [view]);
+  const [raw, setRaw] = useState(() => localStorage.getItem('spview-raw') === '1');
+  const rawMode = useMemo(() => [raw, setRaw] as const, [raw]);
+  useEffect(() => {
+    localStorage.setItem('spview-raw', raw ? '1' : '0');
+  }, [raw]);
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('spview-theme', dark ? 'dark' : 'light');
@@ -432,6 +483,7 @@ export function App() {
       docs,
       root,
       notify,
+      dismissToast: () => setToast(null),
       openDoc: (d) => {
         setQuery('');
         setView('list');
@@ -465,6 +517,7 @@ export function App() {
       e.preventDefault();
       search.current?.focus();
     } else if (e.key === 'Escape') setQuery('');
+    else if (e.key === 'm') setRaw((r) => !r);
     else if (e.key === '1') setView('list');
     else if (e.key === '2') setView('kanban');
     else if (view === 'list' && (e.key === 'j' || e.key === 'ArrowDown')) {
@@ -569,32 +622,34 @@ export function App() {
         </div>
       )}
 
-      <main className="min-h-0 flex-1 overflow-hidden">
-        {view === 'list' ? (
-          <ListView
-            shown={shown}
-            current={current}
-            party={!query && allDone(docs) && collapsed.has('done')}
-            query={query}
-            select={select}
-            openLink={openLink}
-            hidden={hidden}
-            toggleGroup={toggleGroup}
-            toggleAll={toggleAll}
-            actions={current && <DocActions doc={current} ctx={ctx} open={menuOpen} onOpenChange={setMenuOpen} />}
-          />
-        ) : (
-          <KanbanView
-            shown={shown}
-            openFull={(d) => {
-              select(d);
-              setView('list');
-            }}
-            openLink={openLink}
-            ctx={ctx}
-          />
-        )}
-      </main>
+      <RawMode value={rawMode}>
+        <main className="min-h-0 flex-1 overflow-hidden">
+          {view === 'list' ? (
+            <ListView
+              shown={shown}
+              current={current}
+              party={!query && allDone(docs) && collapsed.has('done')}
+              query={query}
+              select={select}
+              openLink={openLink}
+              hidden={hidden}
+              toggleGroup={toggleGroup}
+              toggleAll={toggleAll}
+              actions={current && <DocActions doc={current} ctx={ctx} open={menuOpen} onOpenChange={setMenuOpen} />}
+            />
+          ) : (
+            <KanbanView
+              shown={shown}
+              openFull={(d) => {
+                select(d);
+                setView('list');
+              }}
+              openLink={openLink}
+              ctx={ctx}
+            />
+          )}
+        </main>
+      </RawMode>
       <Toast toast={toast} close={() => setToast(null)} />
     </div>
   );
@@ -614,31 +669,57 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
 }
 
 function DocBody({ doc, openLink }: { doc: Doc; openLink: (href: string) => boolean }) {
-  return (
-    <div className="prose prose-neutral max-w-none dark:prose-invert prose-headings:scroll-mt-4 prose-pre:bg-muted prose-pre:text-foreground prose-code:before:content-none prose-code:after:content-none prose-blockquote:not-italic [&_blockquote_p]:before:content-none [&_blockquote_p]:after:content-none">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ href = '', children }) => {
-            const external = /^[a-z]+:/i.test(href);
-            return (
-              <a
-                href={href}
-                target={external ? '_blank' : undefined}
-                rel={external ? 'noreferrer' : undefined}
-                onClick={(e) => {
-                  if (!external && /\.md(#|$)/.test(href) && openLink(href)) e.preventDefault();
-                }}
-              >
-                {children}
-              </a>
-            );
-          },
-        }}
+  const [raw, setRaw] = useContext(RawMode);
+  const toggle = (
+    <div className="mb-3 flex justify-end">
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-7 gap-1.5 text-xs"
+        aria-pressed={raw}
+        title="Switch between rendered preview and raw Markdown (m)"
+        onClick={() => setRaw(!raw)}
       >
-        {doc.body}
-      </ReactMarkdown>
+        {raw ? <Eye className="size-3.5" /> : <Code className="size-3.5" />}
+        {raw ? 'Preview' : 'Raw'}
+      </Button>
     </div>
+  );
+  if (raw)
+    return (
+      <>
+        {toggle}
+        <pre className="font-mono text-sm break-words whitespace-pre-wrap">{doc.body}</pre>
+      </>
+    );
+  return (
+    <>
+      {toggle}
+      <div className="prose prose-neutral max-w-none dark:prose-invert prose-headings:scroll-mt-4 prose-pre:bg-muted prose-pre:text-foreground prose-code:before:content-none prose-code:after:content-none prose-blockquote:not-italic [&_blockquote_p]:before:content-none [&_blockquote_p]:after:content-none">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{
+            a: ({ href = '', children }) => {
+              const external = /^[a-z]+:/i.test(href);
+              return (
+                <a
+                  href={href}
+                  target={external ? '_blank' : undefined}
+                  rel={external ? 'noreferrer' : undefined}
+                  onClick={(e) => {
+                    if (!external && /\.md(#|$)/.test(href) && openLink(href)) e.preventDefault();
+                  }}
+                >
+                  {children}
+                </a>
+              );
+            },
+          }}
+        >
+          {doc.body}
+        </ReactMarkdown>
+      </div>
+    </>
   );
 }
 
@@ -898,6 +979,7 @@ function KanbanView({
                           <span className="truncate font-mono text-[11px] text-muted-foreground">{d.name}</span>
                         </div>
                         <Progress body={d.body} />
+                        <CopyExecutePrompt doc={d} ctx={ctx} />
                       </CardContent>
                     </Card>
                   ))}
@@ -911,7 +993,9 @@ function KanbanView({
       <Sheet
         open={!!peek}
         onOpenChange={(open) => {
-          if (!open) setPeekPath(undefined);
+          if (open) return;
+          setPeekPath(undefined);
+          ctx.dismissToast(); // the toast lives inside the panel, which is about to go
         }}
       >
         <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-2xl">

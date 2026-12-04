@@ -11,26 +11,26 @@
 A tiny viewer for the plans and specs that [Superpowers](https://github.com/obra/superpowers) writes to `docs/superpowers/`.
 
 ```
- spview   1 List   2 Kanban                                 4 docs · ~/code/my-app
- Docs 1/4                    plan · In Progress · 2026-11-29-auth.md          Top
- ◐ In Progress (1)        │ # Auth rollout
-    P  Auth rollout       │
- ○ Todo (2)               │ > **Status: IN PROGRESS.** Step 2 of 4.
-    P  Billing plan       │
-    S  Billing design     │ - [x] Session store
- ✓ Done (1)               │ - [ ] Token refresh
-    S  Auth design        │
- ↑↓ select  → read  2 kanban  / filter  e edit  ? help  q quit
+ spview   1 List   2 Kanban                                  4 docs · ~/code/my-app
+ ○ Todo (2)                │ ◐ In Progress (1)         │ ✓ Done (1)
+───────────────────────────│───────────────────────────│───────────────────────────
+ P  Billing plan           │ P  Auth rollout           │ S  Auth design
+    0/2 · 2026-11-30-billi…│    1/4 · 2026-11-29-auth  │    2026-11-28-auth-design
+                           │                           │
+ S  Billing design         │                           │
+    2026-11-30-billing-des…│                           │
+ ←→↑↓ move  enter preview  o open in list  x execute plan  a actions  / filter
 ```
 
 ## Highlights
 
-- Unfinished work on top, done at the bottom
-- Kanban board with one key (`2` or `Tab`)
+- Opens on a kanban board: Todo, In Progress, Done
+- List view with one key (`1` or `Tab`): unfinished work on top, done at the bottom
+- Docs rendered as a readable preview; `m` flips to the raw Markdown
 - Terminal UI by default, or a web UI with `--web`
 - Reads the status lines and checkboxes you already write
 - Action menu: copy a ready-made Superpowers prompt to execute a plan, or write one from a spec
-- Live refresh: status and checkboxes update as your agent edits the docs
+- Live refresh: status, checkboxes and new plans or specs appear as your agent writes them
 - Filter, mouse support, open in `$EDITOR`
 - Zero runtime dependencies and read-only
 
@@ -49,7 +49,7 @@ cd my-repo
 spview
 ```
 
-That's it. Use `↑`/`↓` to pick a doc, `→` to read it, and `2` for the kanban board. Press `?` for all keys.
+That's it. It opens on the kanban board: use the arrows to pick a card, `Enter` to preview it, `m` to see its raw Markdown, and `1` for the list view. Press `?` for all keys.
 
 ```sh
 spview --web            # web viewer at http://127.0.0.1:4747
@@ -93,6 +93,7 @@ The terminal and web viewers share the same keys.
 | `/`                         | Filter by title or filename; `Esc` clears                                                                            |
 | `x`                         | The doc's main action: **Execute plan** on a plan; on a spec, **Open plan** if one links to it, else **Create plan** |
 | `a`                         | Action menu for the doc or card (see below)                                                                          |
+| `m`                         | Switch the doc between the rendered preview and raw Markdown (web: also the **Raw** / **Preview** button)            |
 | `e`                         | Open the doc in `$VISUAL` / `$EDITOR` (terminal)                                                                     |
 | `r`                         | Reload from disk (both viewers also watch the files)                                                                 |
 | `?`                         | Help                                                                                                                 |
@@ -100,7 +101,23 @@ The terminal and web viewers share the same keys.
 
 When every doc is Done, the list shows a 🎉 "All Superpowers shipped!" page in place of a doc (unfold Done with `c` to read them) and the empty kanban columns cheer you on.
 
-In kanban, a card opens in a side panel and the board stays in view. `↑`/`↓` step through the column with the panel following, and each card shows its checklist progress (`3/7`).
+In kanban, a card opens in a side panel and the board stays in view. `↑`/`↓` step through the column with the panel following, and each card shows its checklist progress (`1/4`):
+
+```
+ spview   1 List   2 Kanban                                  4 docs · ~/code/my-app
+ ‹ ◐ In Progress (1) ›                │  plan · In Progress · 2026-11-29-auth.… All
+────────────────────────────────────  │ Auth rollout
+ P  Auth rollout                      │
+    1/4 · 2026-11-29-auth             │ │ Status: IN PROGRESS. Step 2 of 4.
+                                      │
+                                      │ ☑ Session store
+                                      │ ☐ Token refresh
+                                      │ ☐ Logout everywhere
+                                      │ ☐ Audit log
+ ↑↓ next card  PgUp/PgDn scroll  m raw  o open in list  esc close  x execute plan
+```
+
+The doc is shown as a rendered preview: headings, `☐`/`☑` tasks, bullets, quotes and aligned tables, without the Markdown markers. Press `m` (or click **Raw** in the web viewer) to see the source as written, and again to go back. The web viewer remembers your view (kanban or list) and preview/raw choice.
 
 In the terminal, clicking selects a doc or opens a card, and the wheel scrolls the panel under the pointer. Drag in the doc pane to select text there and copy it on release; dragging past the edge scrolls. For the terminal's own selection across the whole screen, hold `Shift` (`Option` in iTerm2, `Fn` in Terminal.app). Set `NO_COLOR=1` to turn off colours.
 
@@ -115,7 +132,9 @@ Each doc's main button (`x` in both viewers) follows where it is in the Superpow
 | Spec without a plan      | **Create plan**: copies the writing-plans prompt                      |
 | Done spec without a plan | None; nothing left to do                                              |
 
-Press `a`, or click `⋯`, for everything: Press `a`, or click `⋯`, for everything:
+In the web viewer's kanban, unfinished plan cards also have a **Copy Execution Prompt** button in the bottom-right corner, so you can copy the prompt without opening the card.
+
+Press `a`, or click `⋯`, for everything:
 
 | Key | Action                                                                                                                                                                    |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -161,6 +180,8 @@ npm run format      # Prettier (CI runs format:check)
 npm run typecheck   # tsc for CLI + web
 npm run dev:web     # Vite dev server for the web app; run `spview --web` alongside for the API
 ```
+
+CI (GitHub Actions) runs `npm audit`, lint, the format check, the type check and the tests with coverage on Node 22, 24 and 26 for every push to `main` and every pull request. Dependabot keeps dependencies and actions up to date.
 
 The web app lives in `web/` (React, Tailwind CSS, shadcn/ui) and is prebuilt into `dist/web`, so users install no extra dependencies. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit together.
 

@@ -18,9 +18,9 @@ The web viewer is optional and kept as close to the TUI as possible: same groupi
 
 ## Views
 
-**List (default).** Left panel lists every plan (`P`) and spec (`S`), grouped by status in this order: In Progress, Todo, No Status, Done. Within a group, newest filename first. Right panel shows the selected document's Markdown, word-wrapped, with headings, quotes, code blocks and checked tasks styled.
+**List.** `1` (or `Tab`) switches to the list. Left panel lists every plan (`P`) and spec (`S`), grouped by status in this order: In Progress, Todo, No Status, Done. Within a group, newest filename first. Right panel shows the selected document as a rendered preview: headings, bullets, `☐`/`☑` tasks, quote bars, rules and aligned tables, with inline markers removed. `m` switches to the raw Markdown source (styled per line) and back, in both viewers; the web viewer also has a Raw/Preview button and remembers the choice.
 
-**Kanban.** `Tab` switches to a board with columns Todo, In Progress, Done, plus No Status when any document has no detectable status. Each card shows title and filename. `Enter` opens the card in list view. The selected document stays focused when switching modes.
+**Kanban (default).** Both viewers open on a board (the web viewer then remembers the last view) with columns Todo, In Progress, Done, plus No Status when any document has no detectable status. Each card shows title and filename. `Enter` opens the card in list view. The selected document stays focused when switching modes.
 
 ## Status detection
 
@@ -43,7 +43,7 @@ The web viewer is optional and kept as close to the TUI as possible: same groupi
 | Actions | `x` the doc's main action, also outside the menu: plan → Execute plan; spec with a linked plan → Open plan (unfinished first, else newest); other spec → Create plan; Done spec without a plan → none · `p` copy path · `y` copy a read prompt · `e` open in editor (web: OS default app) |
 | Mouse | Click selects a doc or card · wheel scrolls the panel under the pointer; the list and the doc scroll independently · drag in the doc pane selects text within it and copies on release (Shift-drag for native selection) |
 
-Kanban cards open in a side panel, as in GitHub Projects and Linear's peek, so the board stays in view. The TUI narrows the board to the columns around the cursor, with `‹`/`›` marking hidden columns. The web viewer uses a shadcn `Sheet` with previous/next and "Open in list". The preview follows the cursor, and cards show checklist progress.
+Kanban cards open in a side panel, as in GitHub Projects and Linear's peek, so the board stays in view. The TUI narrows the board to the columns around the cursor, with `‹`/`›` marking hidden columns. The web viewer uses a shadcn `Sheet` with previous/next and "Open in list". The preview follows the cursor, and cards show checklist progress. Web plan cards carry a **Copy Execution Prompt** button (the Execute plan action) in the bottom-right corner; it does not open the card. Toasts raised while the side panel is open render inside it, above its overlay.
 
 TUI conventions follow lazygit, k9s and htop: pane title bars mark focus and show the doc position (`Top`/`42%`/`Bot`), the footer hints change with the context, `?` opens the full help, there is a "terminal too small" notice, and `NO_COLOR` is honoured.
 
@@ -53,11 +53,11 @@ TUI conventions follow lazygit, k9s and htop: pane title bars mark focus and sho
 
 The prompt is written against the Superpowers skills. `writing-plans` already writes the plan header, `- [ ]` steps and the spec link, then asks how to execute, so the spec prompt only adds the Status line. `subagent-driven-development` and `executing-plans` track progress in the agent's todos and ledger, and implementer subagents never see the plan, so the plan prompt asks the controller to set `IN PROGRESS`, tick a task's steps when its review passes, and set `IMPLEMENTED` (plan and spec) after the final review. Both skills work in a git worktree, so the prompt names the absolute path in the main checkout, which is the copy `spview` watches.
 
-Both viewers watch `plans/` and `specs/` (`fs.watch`, 150 ms debounce). The TUI redraws and keeps the cursor on the same doc, following a card into its new column. The web server pushes a server-sent event on `/api/events`, and the page refetches. Web "Open" is `POST /api/open` with a JSON body, accepted only from the viewer's own origin and only for a listed doc.
+Both viewers watch `docs/superpowers/` recursively (`fs.watch`, 150 ms debounce), so a `plans/` folder created after the spec is picked up; while `docs/superpowers/` is missing they check for it every second, and a folder recreated by `git checkout` is watched again. The TUI redraws and keeps the cursor on the same doc, following a card into its new column. The web server pushes a server-sent event on `/api/events`, and the page refetches. Web "Open" is `POST /api/open` with a JSON body, accepted only from the viewer's own origin and only for a listed doc.
 
 ## Scope and limits
 
 - Reads only top-level `*.md` files in `plans/` and `specs/`; it never writes to the repository. Status changes come from the agent the prompt is pasted into.
 - No runtime dependencies; TypeScript compiled to Node ≥ 22 ESM. The web app is prebuilt into the package.
-- The TUI styles Markdown per line rather than fully rendering it (no inline bold, tables, or links). The web viewer renders full GitHub-flavoured Markdown.
+- The TUI preview drops inline markers rather than styling them (no inline bold or italic). The web viewer renders full GitHub-flavoured Markdown.
 - Column widths assume one cell per character, so CJK and emoji titles can misalign.

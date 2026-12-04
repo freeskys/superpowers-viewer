@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadDocs } from './docs.js';
+import { loadDocs, watchDocs } from './docs.js';
 
 // Built React app (vite build → dist/web), next to this file's dist/src.
 export const WEB_DIR = fileURLToPath(new URL('../web/', import.meta.url));
@@ -40,28 +40,12 @@ function osOpen(file: string): void {
 }
 
 // Server-sent events: one "change" per burst of writes in plans/ or specs/, so open pages refresh live.
-function watchDocs(root: string, server: http.Server): Set<http.ServerResponse> {
+function liveClients(root: string, server: http.Server): Set<http.ServerResponse> {
   const clients = new Set<http.ServerResponse>();
-  let timer: NodeJS.Timeout | undefined;
-  const watchers: fs.FSWatcher[] = [];
-  for (const dir of ['plans', 'specs']) {
-    try {
-      watchers.push(
-        fs.watch(path.join(root, 'docs/superpowers', dir), () => {
-          clearTimeout(timer);
-          timer = setTimeout(() => {
-            for (const c of clients) c.write('data: change\n\n');
-          }, 150);
-        }),
-      );
-    } catch {
-      /* the directory may not exist */
-    }
-  }
-  server.on('close', () => {
-    clearTimeout(timer);
-    for (const w of watchers) w.close();
+  const unwatch = watchDocs(root, () => {
+    for (const c of clients) c.write('data: change\n\n');
   });
+  server.on('close', unwatch);
   return clients;
 }
 
@@ -86,7 +70,7 @@ export async function serve(root: string, opts: ServeOptions = {}): Promise<{ se
       port++;
     }
   }
-  ctx.clients = watchDocs(root, server);
+  ctx.clients = liveClients(root, server);
   const { port: bound } = server.address() as { port: number };
   return { server, url: `http://127.0.0.1:${bound}/` };
 }
