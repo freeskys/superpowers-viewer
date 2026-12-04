@@ -695,7 +695,7 @@ function DocBody({ doc, openLink }: { doc: Doc; openLink: (href: string) => bool
   return (
     <>
       {toggle}
-      <div className="prose prose-neutral max-w-none dark:prose-invert prose-headings:scroll-mt-4 prose-pre:bg-muted prose-pre:text-foreground prose-code:before:content-none prose-code:after:content-none prose-blockquote:not-italic [&_blockquote_p]:before:content-none [&_blockquote_p]:after:content-none">
+      <div className="prose prose-neutral max-w-none prose-table:block prose-table:overflow-x-auto dark:prose-invert prose-headings:scroll-mt-4 prose-pre:bg-muted prose-pre:text-foreground prose-code:before:content-none prose-code:after:content-none prose-blockquote:not-italic [&_blockquote_p]:before:content-none [&_blockquote_p]:after:content-none">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           components={{
