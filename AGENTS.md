@@ -37,6 +37,7 @@ Every file in `docs/superpowers/plans/` and `docs/superpowers/specs/` carries on
 - `> **Status: IMPLEMENTED.** <commit or PR>`: merged to `main`.
 
 Rules:
+
 - A new plan or spec starts as `NOT IMPLEMENTED`. This overrides the default plan template.
 - Set `IN PROGRESS` when execution starts and `IMPLEMENTED` in the commit that completes it. A spec follows the status of the plan that implements it.
 - Read the tag before treating a doc as a description of current code. `NOT IMPLEMENTED` means the code may differ from the doc.

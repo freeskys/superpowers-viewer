@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+prettier="$PWD/node_modules/.bin/prettier"
+if [ ! -x "$prettier" ]; then
+  echo "Pre-commit formatting check needs Prettier. Run npm ci." >&2
+  exit 1
+fi
+
+snapshot=$(mktemp -d)
+trap 'rm -rf -- "$snapshot"' EXIT
+git checkout-index --all --prefix="$snapshot/"
+cd "$snapshot"
+"$prettier" --check .

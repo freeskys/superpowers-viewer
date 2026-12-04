@@ -30,6 +30,7 @@ superpowers-viewer/
 │   ├── web.test.ts         # API, static serving, security checks, SSE, port fallback
 │   └── cli.test.ts         # flag validation and piped TSV output
 ├── docs/superpowers/       # This repo's own Superpowers spec and plan (also dogfood data)
+├── .githooks/pre-commit    # Runs Prettier against the staged snapshot
 ├── .github/                # workflows/ci.yml (lint, format, types, coverage on Node 22, 24, 26); dependabot.yml
 ├── components.json         # shadcn CLI config (points at web/src)
 ├── eslint.config.js        # ESLint flat config: typescript-eslint, react-hooks (web/src), prettier last
@@ -129,6 +130,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 
 ```sh
 npm install        # also builds
+git config --local core.hooksPath .githooks  # enable the pre-commit check in this clone
 npm test           # build + node --test
 npm run coverage   # fails below 80% lines/branches/functions (Node ≥ 22.8)
 npm run lint       # ESLint
@@ -142,6 +144,7 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 - TypeScript 7 compiles, installed as the alias `typescript7` and called by path (`node node_modules/typescript7/bin/tsc`): the TS 6 package also ships a `tsc` bin, so the bare name is ambiguous. The alias must not be `@typescript/native`: typescript-eslint has a peer of that name wanting TS 7.1 dev builds, which breaks `npm ci` on npm 10. The `typescript` package is aliased to `@typescript/typescript6`, because typescript-eslint needs the TS 6 API. Drop both aliases once typescript-eslint supports TS 7.
 - `overrides.postcss-selector-parser` pins `^6.1.6`: `@tailwindcss/typography` pins a vulnerable 6.0.10 (GHSA-rj75-hqrm-r3gf). Remove it when typography updates.
 - Quality: TypeScript strict; ESLint (typescript-eslint recommended, react-hooks for web/src); Prettier; React Doctor (`npx react-doctor@latest . -y`, currently 100/100).
+- `.githooks/pre-commit` checks a temporary copy of the Git index with Prettier, including the staged Prettier config and ignore rules. It leaves the index and working tree intact.
 - shadcn CLI quirk: `npx shadcn add …` imports `cn` from the npm package `cn` and adds it as a dependency. Change the import to `@/lib/utils` and `npm uninstall cn` after every add.
 
 ## 9. Future Considerations / Roadmap

@@ -92,10 +92,13 @@ Paste the prompt into your agent. It asks the agent to keep the doc current (set
 
 ```sh
 npm install         # also builds the CLI and web app
+git config --local core.hooksPath .githooks
 npm test            # build + tests (npm run coverage fails below 80%)
 npm run lint        # ESLint; also format, format:check, typecheck
 npm run dev:web     # Vite dev server; run `spview --web` alongside for the API
 ```
+
+Enable the hook once per clone with the Git command above. It blocks commits when staged files fail Prettier. To fix a failure, format the flagged files and stage the fixes before committing again.
 
 CI runs `npm audit`, lint, format, type checks and coverage on Node 22, 24 and 26; Dependabot keeps dependencies current. The web app (`web/`, React + Tailwind + shadcn/ui) is prebuilt into `dist/web`. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
