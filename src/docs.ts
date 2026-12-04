@@ -55,16 +55,19 @@ export function watchDocs(root: string, onChange: () => void): () => void {
   function sync() {
     close();
     ino = inode();
-    if (ino)
+    if (ino) {
       try {
-        watcher = fs
-          .watch(base, { recursive: true }, () => (inode() === ino ? changed() : resync()))
-          .unref()
-          .on('error', resync); // Windows reports a deleted folder as EPERM; unhandled, it would crash the process
-        return;
+        watcher = fs.watch(base, { recursive: true }, () => (inode() === ino ? changed() : resync()));
       } catch {
-        /* removed between the stat and the watch: poll */
+        /* removed between the stat and the watch: poll below */
       }
+    }
+    if (watcher) {
+      // Separate calls: on Linux a recursive watcher's unref() returns undefined, so chaining off it throws.
+      watcher.on('error', resync); // Windows reports a deleted folder as EPERM; unhandled, it would crash the process
+      watcher.unref();
+      return;
+    }
     poll = setInterval(() => inode() && resync(), 1000).unref();
   }
   sync();

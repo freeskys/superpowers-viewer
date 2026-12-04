@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,6 +30,13 @@ const wheel = (dir: 'up' | 'down', x: number, y: number) => `\x1b[<${dir === 'up
 const click = (x: number, y: number) => `\x1b[<0;${x};${y}M\x1b[<0;${x};${y}m`;
 const strip = (s: string) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
 
+// Every TUI the tests start, quit at the end (ctrl+c works in any state) so their file watchers close:
+// on Node 22 / Linux, unref() does not release a recursive fs.watch, and the test process would never exit.
+const started: NodeJS.ReadStream[] = [];
+after(() => {
+  for (const input of started) input.emit('data', Buffer.from('\x03'));
+});
+
 // list/unfold: most tests predate kanban being the default view and Done being folded, so start in the list with every group open.
 function start(root = makeRepo(), cols = 100, rows = 20, unfold = true, list = true) {
   let buf = '';
@@ -58,6 +65,7 @@ function start(root = makeRepo(), cols = 100, rows = 20, unfold = true, list = t
     },
   };
   run(root, loadDocs(root), io);
+  started.push(input);
   if (list) input.emit('data', Buffer.from('1'));
   if (unfold) input.emit('data', Buffer.from('C'));
   return {

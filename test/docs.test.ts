@@ -182,6 +182,18 @@ async function watched(root: string) {
   return { hits: () => n, stop };
 }
 
+test('watchDocs releases every watcher on stop', async () => {
+  // On Linux, fs.watch(…, { recursive: true }).unref() returns undefined: chaining off it once leaked a watcher a second.
+  const handles = () => process.getActiveResourcesInfo().filter((r) => r === 'FSEventWrap').length;
+  const before = handles();
+  const w = await watched(makeRepo());
+  await new Promise((r) => setTimeout(r, 1500)); // long enough for the missing-folder poll to fire if it is wrongly running
+  w.stop();
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(handles(), before);
+  assert.equal(w.hits(), 0); // nothing changed, so no reloads
+});
+
 test('watchDocs picks up a plans folder created after watching started', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spview-watch-'));
   const specs = path.join(root, 'docs/superpowers/specs');
