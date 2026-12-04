@@ -64,5 +64,13 @@
   },
   "overrides": {
     "postcss-selector-parser": "^6.1.6"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/freeskys/superpowers-viewer.git"
+  },
+  "homepage": "https://github.com/freeskys/superpowers-viewer#readme",
+  "bugs": {
+    "url": "https://github.com/freeskys/superpowers-viewer/issues"
   }
 }
