@@ -27,3 +27,17 @@ Edit only the sections affected, keep its style (short bullets, real file and fu
 - Tests never touch the real clipboard or launch apps: inject `IO.copy` / `ServeOptions.opener`.
 - After `npx shadcn add …`, change its `import { cn } from "cn"` to `@/lib/utils` and run `npm uninstall cn`.
 - Keep README.md (user docs) and `docs/superpowers/specs/` in step with user-visible behaviour.
+
+## Plans and Specs — Status Tags
+
+Every file in `docs/superpowers/plans/` and `docs/superpowers/specs/` carries one status line directly under its title:
+
+- `> **Status: NOT IMPLEMENTED.** <note>`: written, no task executed.
+- `> **Status: IN PROGRESS.** <note>`: some tasks merged; name which.
+- `> **Status: IMPLEMENTED.** <commit or PR>`: merged to `main`.
+
+Rules:
+- A new plan or spec starts as `NOT IMPLEMENTED`. This overrides the default plan template.
+- Set `IN PROGRESS` when execution starts and `IMPLEMENTED` in the commit that completes it. A spec follows the status of the plan that implements it.
+- Read the tag before treating a doc as a description of current code. `NOT IMPLEMENTED` means the code may differ from the doc.
+- An untagged doc has unknown status. Verify it against the code before relying on it; tag it only after checking.
