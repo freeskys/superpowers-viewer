@@ -8,18 +8,10 @@
     "strict": true,
     "sourceMap": true,
     "skipLibCheck": true,
-    "types": [
-      "node"
-    ],
-    "baseUrl": ".",
+    "types": ["node"],
     "paths": {
-      "@/*": [
-        "./web/src/*"
-      ]
+      "@/*": ["./web/src/*"]
     }
   },
-  "include": [
-    "src",
-    "test"
-  ]
+  "include": ["src", "test"]
 }

@@ -21,11 +21,20 @@ function webDir(withIndex = true): string {
 function get(url: string, reqPath: string, opts: { host?: string; method?: string } = {}) {
   const { port } = new URL(url);
   return new Promise<{ status: number; type: string; body: string }>((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path: reqPath, method: opts.method ?? 'GET', headers: { host: opts.host ?? `127.0.0.1:${port}` } }, (res) => {
-      let body = '';
-      res.on('data', (c) => (body += c));
-      res.on('end', () => resolve({ status: res.statusCode!, type: String(res.headers['content-type']), body }));
-    });
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: reqPath,
+        method: opts.method ?? 'GET',
+        headers: { host: opts.host ?? `127.0.0.1:${port}` },
+      },
+      (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolve({ status: res.statusCode!, type: String(res.headers['content-type']), body }));
+      },
+    );
     req.on('error', reject);
     req.end();
   });
@@ -42,7 +51,10 @@ test('serves the docs API with repo-relative paths, read fresh per request', asy
   assert.match(r.type, /application\/json/);
   const data = JSON.parse(r.body);
   assert.equal(data.root, root);
-  assert.deepEqual(data.docs.map((d: { status: string }) => d.status), ['in-progress', 'todo', 'unknown', 'done']);
+  assert.deepEqual(
+    data.docs.map((d: { status: string }) => d.status),
+    ['in-progress', 'todo', 'unknown', 'done'],
+  );
   assert.equal(data.docs[0].path, path.join('docs', 'superpowers', 'plans', '2026-01-01-alpha.md'));
 
   fs.writeFileSync(path.join(root, 'docs/superpowers/plans/2026-03-01-new.md'), '# New\n');
@@ -99,10 +111,19 @@ test('moves to the next port when the requested one is taken, and gives up after
 function post(url: string, body: string, headers: Record<string, string>) {
   const { port } = new URL(url);
   return new Promise<number>((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path: '/api/open', method: 'POST', headers: { host: `127.0.0.1:${port}`, ...headers } }, (res) => {
-      res.resume();
-      res.on('end', () => resolve(res.statusCode!));
-    });
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/api/open',
+        method: 'POST',
+        headers: { host: `127.0.0.1:${port}`, ...headers },
+      },
+      (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode!));
+      },
+    );
     req.on('error', reject);
     req.end(body);
   });
@@ -130,18 +151,27 @@ test('POST /api/open opens only listed docs, only from our own origin with JSON'
 test('GET /api/events pushes a change when a doc is written', async (t) => {
   const root = makeRepo();
   const { server, url } = await serve(root, { port: 0, webDir: webDir() });
-  t.after(() => { server.closeAllConnections(); server.close(); });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
   const { port } = new URL(url);
   const got = await new Promise<string>((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path: '/api/events', headers: { host: `127.0.0.1:${port}` } }, (res) => {
-      assert.match(String(res.headers['content-type']), /text\/event-stream/);
-      let buf = '';
-      res.on('data', (c) => {
-        buf += c;
-        if (buf.includes(': connected')) fs.writeFileSync(path.join(root, 'docs/superpowers/plans/2026-01-02-beta.md'), '# Beta\n- [x] done\n');
-        if (buf.includes('data: change')) { resolve(buf); res.destroy(); }
-      });
-    }).on('error', reject);
+    http
+      .get({ host: '127.0.0.1', port, path: '/api/events', headers: { host: `127.0.0.1:${port}` } }, (res) => {
+        assert.match(String(res.headers['content-type']), /text\/event-stream/);
+        let buf = '';
+        res.on('data', (c) => {
+          buf += c;
+          if (buf.includes(': connected'))
+            fs.writeFileSync(path.join(root, 'docs/superpowers/plans/2026-01-02-beta.md'), '# Beta\n- [x] done\n');
+          if (buf.includes('data: change')) {
+            resolve(buf);
+            res.destroy();
+          }
+        });
+      })
+      .on('error', reject);
   });
   assert.match(got, /data: change\n\n/);
 });

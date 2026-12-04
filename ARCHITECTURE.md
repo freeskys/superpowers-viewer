@@ -8,7 +8,7 @@ Format: [architecture.md](https://architecture.md/). Update this file when a mod
 
 ```
 superpowers-viewer/
-├── src/                    # The CLI package (Node ≥ 18, ESM, zero runtime dependencies)
+├── src/                    # The CLI package (Node ≥ 22, ESM, zero runtime dependencies)
 │   ├── cli.ts              # Entry point (bin `spview`): parses flags, picks TUI / web / TSV
 │   ├── docs.ts             # loadDocs(root): reads plans/*.md and specs/*.md; re-exports status.ts
 │   ├── status.ts           # Pure, shared with the web bundle: status parsing, ordering, filters, prompts
@@ -30,7 +30,10 @@ superpowers-viewer/
 │   ├── web.test.ts         # API, static serving, security checks, SSE, port fallback
 │   └── cli.test.ts         # flag validation and piped TSV output
 ├── docs/superpowers/       # This repo's own Superpowers spec and plan (also dogfood data)
+├── .github/                # workflows/ci.yml (lint, format, types, coverage on Node 22, 24, 26); dependabot.yml
 ├── components.json         # shadcn CLI config (points at web/src)
+├── eslint.config.js        # ESLint flat config: typescript-eslint, react-hooks (web/src), prettier last
+├── .prettierrc.json        # Prettier: single quotes, 120 columns (.prettierignore skips dist, docs, lockfile)
 ├── tsconfig.json           # CLI + tests → dist/
 ├── package.json            # bin, scripts; ships dist/src + dist/web only
 ├── README.md               # User-facing docs
@@ -109,7 +112,9 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 
 - Distributed as an npm package (`npm install -g superpowers-viewer`); `files` ships `dist/src` and `dist/web` only.
 - `prepare` runs `npm run build`: `tsc` (CLI + tests), `tsc -p web` (type check), `vite build` (web app).
-- Runs on the user's machine only. No CI or monitoring yet.
+- Runs on the user's machine only; no monitoring.
+- CI: `.github/workflows/ci.yml` on push to `main` and on PRs, Node 22, 24 and 26: `npm ci` (builds), `npm audit --audit-level=moderate`, `lint`, `format:check`, `typecheck`, `coverage`. Read-only token, stale runs cancelled.
+- Dependabot opens weekly PRs for npm dev dependencies (grouped) and GitHub Actions.
 
 ## 7. Security Considerations
 
@@ -125,12 +130,17 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 npm install        # also builds
 npm test           # build + node --test
 npm run coverage   # fails below 80% lines/branches/functions (Node ≥ 22.8)
+npm run lint       # ESLint
+npm run format     # Prettier write (format:check in CI)
+npm run typecheck  # tsc for CLI + web, no emit
 npm run dev:web    # Vite dev server; run `spview --web` alongside for the API
 node dist/src/cli.js [dir] [--web]   # run without installing
 ```
 
 - Testing: `node:test` + `node:assert`, coverage via `--experimental-test-coverage` with source maps. The web UI has no automated tests; verify it in a browser.
-- Quality: TypeScript strict; React Doctor (`npx react-doctor@latest . -y`, currently 100/100).
+- TypeScript 7 compiles (`tsc`, installed as `@typescript/native`); the `typescript` package is aliased to `@typescript/typescript6`, because typescript-eslint needs the TS 6 API. Drop the alias once typescript-eslint supports TS 7.
+- `overrides.postcss-selector-parser` pins `^6.1.6`: `@tailwindcss/typography` pins a vulnerable 6.0.10 (GHSA-rj75-hqrm-r3gf). Remove it when typography updates.
+- Quality: TypeScript strict; ESLint (typescript-eslint recommended, react-hooks for web/src); Prettier; React Doctor (`npx react-doctor@latest . -y`, currently 100/100).
 - shadcn CLI quirk: `npx shadcn add …` imports `cn` from the npm package `cn` and adds it as a dependency. Change the import to `@/lib/utils` and `npm uninstall cn` after every add.
 
 ## 9. Future Considerations / Roadmap
@@ -146,7 +156,7 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 - Project name: superpowers-viewer (`spview`)
 - Repository URL: https://github.com/freeskys/superpowers-viewer
 - Primary contact/team: the repository owner
-- Date of last update: 2026-12-03
+- Date of last update: 2026-12-04
 
 ## 11. Glossary / Acronyms
 

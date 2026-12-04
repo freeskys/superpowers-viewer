@@ -8,9 +8,8 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "baseUrl": ".",
     "paths": { "@/*": ["./src/*"] },
-    "types": []
+    "types": ["vite/client"]
   },
   "include": ["src", "../src/status.ts"]
 }

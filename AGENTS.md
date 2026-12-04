@@ -20,6 +20,7 @@ Edit only the sections affected, keep its style (short bullets, real file and fu
 ## Working rules
 
 - `npm test` must pass, and `npm run coverage` must stay at or above 80%.
+- `npm run lint`, `npm run format:check` and `npm run typecheck` must pass; CI (`.github/workflows/ci.yml`) runs all four.
 - `src/status.ts` stays free of Node APIs: the web bundle imports it.
 - The package has zero runtime dependencies; web libraries are dev dependencies, prebuilt into `dist/web`.
 - spview never writes to the docs it shows. Status changes come from the prompts in `executePrompt`, which follow the Superpowers skills; recheck them when those skills change.

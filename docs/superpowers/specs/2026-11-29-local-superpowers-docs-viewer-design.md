@@ -58,6 +58,6 @@ Both viewers watch `plans/` and `specs/` (`fs.watch`, 150 ms debounce). The TUI 
 ## Scope and limits
 
 - Reads only top-level `*.md` files in `plans/` and `specs/`; it never writes to the repository. Status changes come from the agent the prompt is pasted into.
-- No runtime dependencies; TypeScript compiled to Node ≥ 18 ESM. The web app is prebuilt into the package.
+- No runtime dependencies; TypeScript compiled to Node ≥ 22 ESM. The web app is prebuilt into the package.
 - The TUI styles Markdown per line rather than fully rendering it (no inline bold, tables, or links). The web viewer renders full GitHub-flavoured Markdown.
 - Column widths assume one cell per character, so CJK and emoji titles can misalign.

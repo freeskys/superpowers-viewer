@@ -1,12 +1,59 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ChevronUp, Copy, Ellipsis, FileInput, FilePlus, FileText, Kanban, List, ListChecks, Maximize2, MessageSquareText, Moon, Play, RefreshCw, Search, SquarePen, Sun, X, type LucideIcon } from 'lucide-react';
-import { allDone, ALL_DONE, DEFAULT_COLLAPSED, executePrompt, primaryAction, filterDocs, readPrompt, KANBAN, LABELS, ORDER, progress, stepVisible, type Doc, type Status } from '../../src/status';
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  ChevronUp,
+  Copy,
+  Ellipsis,
+  FileInput,
+  FilePlus,
+  FileText,
+  Kanban,
+  List,
+  ListChecks,
+  Maximize2,
+  MessageSquareText,
+  Moon,
+  Play,
+  RefreshCw,
+  Search,
+  SquarePen,
+  Sun,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import {
+  allDone,
+  ALL_DONE,
+  DEFAULT_COLLAPSED,
+  executePrompt,
+  primaryAction,
+  filterDocs,
+  readPrompt,
+  KANBAN,
+  LABELS,
+  ORDER,
+  progress,
+  stepVisible,
+  type Doc,
+  type Status,
+} from '../../src/status';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -33,7 +80,11 @@ const BADGE: Record<Status, string> = {
 function StatusBadge({ doc }: { doc: Doc }) {
   const { status } = doc;
   return (
-    <Badge variant="outline" className={cn('gap-1.5 font-medium', BADGE[status])} title={doc.fromPlan ? `From ${doc.plans?.join(', ')}` : undefined}>
+    <Badge
+      variant="outline"
+      className={cn('gap-1.5 font-medium', BADGE[status])}
+      title={doc.fromPlan ? `From ${doc.plans?.join(', ')}` : undefined}
+    >
       <span className={cn('size-1.5 rounded-full', DOT[status])} />
       {LABELS[status]}
       {doc.fromPlan && <span className="font-normal opacity-70">· from plan</span>}
@@ -42,7 +93,11 @@ function StatusBadge({ doc }: { doc: Doc }) {
 }
 
 function KindBadge({ kind }: { kind: Doc['kind'] }) {
-  return <Badge variant="secondary" className="font-mono text-[10px] uppercase">{kind}</Badge>;
+  return (
+    <Badge variant="secondary" className="font-mono text-[10px] uppercase">
+      {kind}
+    </Badge>
+  );
 }
 
 // A hand-edited or truncated link (e.g. "#%E0") must not crash the app.
@@ -65,11 +120,22 @@ function savedCollapsed(): Set<Status> {
 
 type Notify = (message: string, text?: string) => void;
 // What the actions need from the app: every doc (to find a spec's plan), the repo root, the toast, and navigation.
-interface Ctx { docs: Doc[]; root: string; notify: Notify; openDoc: (d: Doc) => void }
+interface Ctx {
+  docs: Doc[];
+  root: string;
+  notify: Notify;
+  openDoc: (d: Doc) => void;
+}
 
 // Same actions as the TUI's `a` menu; the first is the doc's main action (x), when it has one.
 // Prompts name the absolute path because spview watches the main checkout.
-interface Item { key: string; icon: LucideIcon; label: string; hint?: string; run: () => unknown }
+interface Item {
+  key: string;
+  icon: LucideIcon;
+  label: string;
+  hint?: string;
+  run: () => unknown;
+}
 function actions(doc: Doc, { docs, root, notify, openDoc }: Ctx): Item[] {
   const copy = async (what: string, text: string) => {
     try {
@@ -80,37 +146,93 @@ function actions(doc: Doc, { docs, root, notify, openDoc }: Ctx): Item[] {
     }
   };
   const open = async () => {
-    const res = await fetch('/api/open', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: doc.path }) }).catch(() => null);
+    const res = await fetch('/api/open', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: doc.path }),
+    }).catch(() => null);
     notify(res?.ok ? `Opened ${doc.name}` : 'Could not open the doc. Is `spview --web` still running?');
   };
   const p = primaryAction(doc, docs);
   const prompt = (what: string) => () => copy(what, executePrompt(doc, doc.path, `${root}/${doc.path}`));
-  const main: Item[] = !p ? []
-    : p.kind === 'execute' ? [{ key: 'x', icon: Play, label: 'Execute plan', hint: 'Copies a prompt for your agent', run: prompt('Execute-plan prompt') }]
-    : p.kind === 'create' ? [{ key: 'x', icon: FilePlus, label: 'Create plan', hint: 'Copies a writing-plans prompt for your agent', run: prompt('Create-plan prompt') }]
-    : [{ key: 'x', icon: FileInput, label: 'Open plan', hint: p.plan.title, run: () => openDoc(p.plan) }];
+  const main: Item[] = !p
+    ? []
+    : p.kind === 'execute'
+      ? [
+          {
+            key: 'x',
+            icon: Play,
+            label: 'Execute plan',
+            hint: 'Copies a prompt for your agent',
+            run: prompt('Execute-plan prompt'),
+          },
+        ]
+      : p.kind === 'create'
+        ? [
+            {
+              key: 'x',
+              icon: FilePlus,
+              label: 'Create plan',
+              hint: 'Copies a writing-plans prompt for your agent',
+              run: prompt('Create-plan prompt'),
+            },
+          ]
+        : [{ key: 'x', icon: FileInput, label: 'Open plan', hint: p.plan.title, run: () => openDoc(p.plan) }];
   return [
     ...main,
     { key: 'p', icon: Copy, label: 'Copy path', run: () => copy('Path', doc.path) },
-    { key: 'y', icon: MessageSquareText, label: 'Copy "read this doc" prompt', run: () => copy('Read prompt', readPrompt(doc.path)) },
+    {
+      key: 'y',
+      icon: MessageSquareText,
+      label: 'Copy "read this doc" prompt',
+      run: () => copy('Read prompt', readPrompt(doc.path)),
+    },
     { key: 'e', icon: SquarePen, label: 'Open in default app', run: open },
   ];
 }
 
 // The doc's primary action (spec: create plan, plan: execute plan) as a button, the rest in a menu beside it.
 // Menu events are stopped so a click inside it never reaches a card behind it (React bubbles through portals).
-function DocActions({ doc, ctx, open, onOpenChange, compact }: {
-  doc: Doc; ctx: Ctx; open?: boolean; onOpenChange?: (open: boolean) => void; compact?: boolean;
+function DocActions({
+  doc,
+  ctx,
+  open,
+  onOpenChange,
+  compact,
+}: {
+  doc: Doc;
+  ctx: Ctx;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  compact?: boolean;
 }) {
   const items = actions(doc, ctx);
   const primary = items[0].key === 'x' ? items[0] : undefined;
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   const menu = (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger asChild onClick={stop} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') stop(e); }}>
-        {compact
-          ? <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label={`Actions for ${doc.title}`}><Ellipsis className="size-4" /></Button>
-          : <Button variant="outline" size="icon" className="size-8 shrink-0" aria-label="More actions (a)" title="More actions (a)"><Ellipsis className="size-4" /></Button>}
+      <DropdownMenuTrigger
+        asChild
+        onClick={stop}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') stop(e);
+        }}
+      >
+        {compact ? (
+          <Button variant="ghost" size="icon" className="size-7 shrink-0" aria-label={`Actions for ${doc.title}`}>
+            <Ellipsis className="size-4" />
+          </Button>
+        ) : (
+          <Button
+            variant="outline"
+            size="icon"
+            className="size-8 shrink-0"
+            aria-label="More actions (a)"
+            title="More actions (a)"
+          >
+            <Ellipsis className="size-4" />
+          </Button>
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
@@ -118,7 +240,11 @@ function DocActions({ doc, ctx, open, onOpenChange, compact }: {
         onClick={stop}
         onKeyDown={(e) => {
           const item = items.find((i) => i.key === e.key);
-          if (item && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); onOpenChange?.(false); item.run(); }
+          if (item && !e.metaKey && !e.ctrlKey && !e.altKey) {
+            e.preventDefault();
+            onOpenChange?.(false);
+            item.run();
+          }
         }}
       >
         <DropdownMenuLabel className="truncate">{doc.title}</DropdownMenuLabel>
@@ -141,7 +267,9 @@ function DocActions({ doc, ctx, open, onOpenChange, compact }: {
     <div className="flex shrink-0 items-center gap-1">
       {primary && (
         <Button size="sm" className="h-8 gap-1.5" onClick={primary.run} title={`${primary.hint} (x)`}>
-          <primary.icon className="size-3.5" />{primary.label}<kbd className="ml-1 font-mono text-[10px] opacity-70">x</kbd>
+          <primary.icon className="size-3.5" />
+          {primary.label}
+          <kbd className="ml-1 font-mono text-[10px] opacity-70">x</kbd>
         </Button>
       )}
       {menu}
@@ -153,28 +281,54 @@ function DocActions({ doc, ctx, open, onOpenChange, compact }: {
 function AllDone({ onShow }: { onShow: () => void }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-      <div className="text-5xl" aria-hidden="true">{ALL_DONE.emoji}</div>
+      <div className="text-5xl" aria-hidden="true">
+        {ALL_DONE.emoji}
+      </div>
       <h2 className="text-2xl font-semibold tracking-tight">{ALL_DONE.title}</h2>
-      {ALL_DONE.lines.map((l) => <p key={l} className="text-muted-foreground">{l}</p>)}
+      {ALL_DONE.lines.map((l) => (
+        <p key={l} className="text-muted-foreground">
+          {l}
+        </p>
+      ))}
       <p className="text-sm text-muted-foreground">
-        Start one with <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">superpowers:brainstorming</code>
+        Start one with{' '}
+        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">superpowers:brainstorming</code>
       </p>
-      <Button variant="outline" size="sm" className="mt-2" onClick={onShow}>Show finished docs</Button>
+      <Button variant="outline" size="sm" className="mt-2" onClick={onShow}>
+        Show finished docs
+      </Button>
     </div>
   );
 }
 
 function Toast({ toast, close }: { toast: { message: string; text?: string } | null; close: () => void }) {
   return (
-    <div role="status" aria-live="polite" className="pointer-events-none fixed right-4 bottom-4 z-50 w-96 max-w-[calc(100vw-2rem)]">
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed right-4 bottom-4 z-50 w-96 max-w-[calc(100vw-2rem)]"
+    >
       {toast && (
         <div className="pointer-events-auto flex flex-col gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-lg">
           <div className="flex items-start gap-2">
             <span className="flex-1">{toast.message}</span>
-            <button type="button" onClick={close} aria-label="Dismiss" className="text-muted-foreground hover:text-foreground"><X className="size-4" /></button>
+            <button
+              type="button"
+              onClick={close}
+              aria-label="Dismiss"
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-4" />
+            </button>
           </div>
           {toast.text && (
-            <textarea readOnly aria-label="Text to copy" value={toast.text} onFocus={(e) => e.currentTarget.select()} className="h-40 resize-none rounded-md border bg-muted p-2 font-mono text-xs" />
+            <textarea
+              readOnly
+              aria-label="Text to copy"
+              value={toast.text}
+              onFocus={(e) => e.currentTarget.select()}
+              className="h-40 resize-none rounded-md border bg-muted p-2 font-mono text-xs"
+            />
           )}
         </div>
       )}
@@ -221,12 +375,16 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch; loading starts true, so no extra render
     load();
     window.addEventListener('focus', load);
     // Live refresh: the server pushes "change" when a plan or spec is written, e.g. an agent ticking checkboxes.
     const events = new EventSource('/api/events');
     events.onmessage = () => load();
-    return () => { window.removeEventListener('focus', load); events.close(); };
+    return () => {
+      window.removeEventListener('focus', load);
+      events.close();
+    };
   }, [load]);
 
   useEffect(() => {
@@ -268,28 +426,62 @@ export function App() {
     document.title = current ? `${current.title} · spview` : 'spview';
   }, [current]);
 
+  // "Open plan" jumps like a link: clear the filter, switch to the list, reveal the doc.
+  const ctx = useMemo<Ctx>(
+    () => ({
+      docs,
+      root,
+      notify,
+      openDoc: (d) => {
+        setQuery('');
+        setView('list');
+        select(d);
+      },
+    }),
+    [docs, root, notify, select],
+  );
+
   // Same keys as the TUI: j/k or arrows select, / filters, esc clears, 1/2 switch views.
   // useEffectEvent reads the latest state, so the listener is attached once instead of every render.
   const onKey = useEffectEvent((e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (document.querySelector('[role="dialog"], [role="menu"]')) return; // the side panel and menus handle their own keys
     if (isTyping(e)) {
-      if (e.key === 'Escape') { setQuery(''); (e.target as HTMLElement).blur(); }
+      if (e.key === 'Escape') {
+        setQuery('');
+        (e.target as HTMLElement).blur();
+      }
       return;
     }
     const i = current ? shown.indexOf(current) : -1;
     // j/k step over collapsed groups without expanding them (select() would expand).
-    const move = (n: number) => { if (n !== i) { setSelected(shown[n].path); history.replaceState(null, '', `#${encodeURIComponent(shown[n].path)}`); } };
-    if (e.key === '/') { e.preventDefault(); search.current?.focus(); }
-    else if (e.key === 'Escape') setQuery('');
+    const move = (n: number) => {
+      if (n !== i) {
+        setSelected(shown[n].path);
+        history.replaceState(null, '', `#${encodeURIComponent(shown[n].path)}`);
+      }
+    };
+    if (e.key === '/') {
+      e.preventDefault();
+      search.current?.focus();
+    } else if (e.key === 'Escape') setQuery('');
     else if (e.key === '1') setView('list');
     else if (e.key === '2') setView('kanban');
-    else if (view === 'list' && (e.key === 'j' || e.key === 'ArrowDown')) { e.preventDefault(); move(stepVisible(shown, i, 1, hidden)); }
-    else if (view === 'list' && (e.key === 'k' || e.key === 'ArrowUp')) { e.preventDefault(); move(stepVisible(shown, i, -1, hidden)); }
-    else if (view === 'list' && e.key === 'c' && current) toggleGroup(current.status);
+    else if (view === 'list' && (e.key === 'j' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      move(stepVisible(shown, i, 1, hidden));
+    } else if (view === 'list' && (e.key === 'k' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      move(stepVisible(shown, i, -1, hidden));
+    } else if (view === 'list' && e.key === 'c' && current) toggleGroup(current.status);
     else if (view === 'list' && e.key === 'C') toggleAll();
-    else if (view === 'list' && e.key === 'a' && current) { e.preventDefault(); setMenuOpen(true); }
-    else if (view === 'list' && e.key === 'x' && current) actions(current, ctx).find((a) => a.key === 'x')?.run();
+    else if (view === 'list' && e.key === 'a' && current) {
+      e.preventDefault();
+      setMenuOpen(true);
+    } else if (view === 'list' && e.key === 'x' && current)
+      actions(current, ctx)
+        .find((a) => a.key === 'x')
+        ?.run();
   });
   useEffect(() => {
     const listener = (e: KeyboardEvent) => onKey(e);
@@ -298,18 +490,18 @@ export function App() {
   }, []);
 
   // Follow relative links between plans and specs inside the viewer.
-  const openLink = useCallback((href: string) => {
-    const base = href.split('#')[0].split('/').pop();
-    const target = docs.find((d) => d.name === base);
-    if (!target) return false;
-    setQuery('');
-    setView('list');
-    select(target);
-    return true;
-  }, [docs, select]);
-
-  // "Open plan" jumps like a link: clear the filter, switch to the list, reveal the doc.
-  const ctx = useMemo<Ctx>(() => ({ docs, root, notify, openDoc: (d) => { setQuery(''); setView('list'); select(d); } }), [docs, root, notify, select]);
+  const openLink = useCallback(
+    (href: string) => {
+      const base = href.split('#')[0].split('/').pop();
+      const target = docs.find((d) => d.name === base);
+      if (!target) return false;
+      setQuery('');
+      setView('list');
+      select(target);
+      return true;
+    },
+    [docs, select],
+  );
 
   const counts = useMemo(() => {
     const c: Partial<Record<Status, number>> = {};
@@ -324,7 +516,9 @@ export function App() {
           <FileText className="size-5" />
           <span className="font-semibold tracking-tight">spview</span>
         </div>
-        <span className="hidden truncate text-sm text-muted-foreground md:block" title={root}>{root}</span>
+        <span className="hidden truncate text-sm text-muted-foreground md:block" title={root}>
+          {root}
+        </span>
         <div className="hidden items-center gap-1.5 lg:flex">
           {ORDER.filter((s) => counts[s]).map((s) => (
             <span key={s} className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -344,12 +538,20 @@ export function App() {
               aria-label="Filter docs by title or filename"
               className="h-8 w-44 pl-8 sm:w-60"
             />
-            <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border px-1 font-mono text-[10px] text-muted-foreground">/</kbd>
+            <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border px-1 font-mono text-[10px] text-muted-foreground">
+              /
+            </kbd>
           </div>
           <Tabs value={view} onValueChange={(v) => setView(v as View)}>
             <TabsList className="h-8">
-              <TabsTrigger value="list" className="gap-1.5 text-xs"><List className="size-3.5" />List</TabsTrigger>
-              <TabsTrigger value="kanban" className="gap-1.5 text-xs"><Kanban className="size-3.5" />Kanban</TabsTrigger>
+              <TabsTrigger value="list" className="gap-1.5 text-xs">
+                <List className="size-3.5" />
+                List
+              </TabsTrigger>
+              <TabsTrigger value="kanban" className="gap-1.5 text-xs">
+                <Kanban className="size-3.5" />
+                Kanban
+              </TabsTrigger>
             </TabsList>
           </Tabs>
           <IconButton label="Reload docs" onClick={load}>
@@ -361,13 +563,37 @@ export function App() {
         </div>
       </header>
 
-      {error && <div role="alert" className="border-b bg-destructive/10 px-4 py-2 text-sm text-destructive">{error}</div>}
+      {error && (
+        <div role="alert" className="border-b bg-destructive/10 px-4 py-2 text-sm text-destructive">
+          {error}
+        </div>
+      )}
 
       <main className="min-h-0 flex-1 overflow-hidden">
-        {view === 'list'
-          ? <ListView shown={shown} current={current} party={!query && allDone(docs) && collapsed.has('done')} query={query} select={select} openLink={openLink} hidden={hidden} toggleGroup={toggleGroup} toggleAll={toggleAll}
-              actions={current && <DocActions doc={current} ctx={ctx} open={menuOpen} onOpenChange={setMenuOpen} />} />
-          : <KanbanView shown={shown} openFull={(d) => { select(d); setView('list'); }} openLink={openLink} ctx={ctx} />}
+        {view === 'list' ? (
+          <ListView
+            shown={shown}
+            current={current}
+            party={!query && allDone(docs) && collapsed.has('done')}
+            query={query}
+            select={select}
+            openLink={openLink}
+            hidden={hidden}
+            toggleGroup={toggleGroup}
+            toggleAll={toggleAll}
+            actions={current && <DocActions doc={current} ctx={ctx} open={menuOpen} onOpenChange={setMenuOpen} />}
+          />
+        ) : (
+          <KanbanView
+            shown={shown}
+            openFull={(d) => {
+              select(d);
+              setView('list');
+            }}
+            openLink={openLink}
+            ctx={ctx}
+          />
+        )}
       </main>
       <Toast toast={toast} close={() => setToast(null)} />
     </div>
@@ -378,7 +604,9 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon" className="size-8" onClick={onClick} aria-label={label}>{children}</Button>
+        <Button variant="ghost" size="icon" className="size-8" onClick={onClick} aria-label={label}>
+          {children}
+        </Button>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
@@ -398,7 +626,9 @@ function DocBody({ doc, openLink }: { doc: Doc; openLink: (href: string) => bool
                 href={href}
                 target={external ? '_blank' : undefined}
                 rel={external ? 'noreferrer' : undefined}
-                onClick={(e) => { if (!external && /\.md(#|$)/.test(href) && openLink(href)) e.preventDefault(); }}
+                onClick={(e) => {
+                  if (!external && /\.md(#|$)/.test(href) && openLink(href)) e.preventDefault();
+                }}
               >
                 {children}
               </a>
@@ -416,7 +646,10 @@ function Progress({ body }: { body: string }) {
   const { done, total } = progress(body);
   if (!total) return null;
   return (
-    <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums" title={`${done} of ${total} tasks done`}>
+    <span
+      className="flex items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums"
+      title={`${done} of ${total} tasks done`}
+    >
       <ListChecks className="size-3.5" />
       {done}/{total}
       <span className="h-1 w-12 overflow-hidden rounded-full bg-muted">
@@ -426,9 +659,28 @@ function Progress({ body }: { body: string }) {
   );
 }
 
-function ListView({ shown, current, party, query, select, openLink, hidden, toggleGroup, toggleAll, actions }: {
-  shown: Doc[]; current?: Doc; party: boolean; query: string; select: (d: Doc) => void; openLink: (href: string) => boolean;
-  hidden: ReadonlySet<Status>; toggleGroup: (s: Status) => void; toggleAll: () => void; actions: ReactNode;
+function ListView({
+  shown,
+  current,
+  party,
+  query,
+  select,
+  openLink,
+  hidden,
+  toggleGroup,
+  toggleAll,
+  actions,
+}: {
+  shown: Doc[];
+  current?: Doc;
+  party: boolean;
+  query: string;
+  select: (d: Doc) => void;
+  openLink: (href: string) => boolean;
+  hidden: ReadonlySet<Status>;
+  toggleGroup: (s: Status) => void;
+  toggleAll: () => void;
+  actions: ReactNode;
 }) {
   const groups = ORDER.filter((s) => shown.some((d) => d.status === s));
   const allCollapsed = groups.length > 0 && groups.every((s) => hidden.has(s));
@@ -454,7 +706,9 @@ function ListView({ shown, current, party, query, select, openLink, hidden, togg
         </div>
         <ScrollArea className="min-h-0 flex-1">
           <nav className="p-2" aria-label="Docs">
-            {!shown.length && <p className="px-2 py-6 text-center text-sm text-muted-foreground">No docs match “{query}”</p>}
+            {!shown.length && (
+              <p className="px-2 py-6 text-center text-sm text-muted-foreground">No docs match “{query}”</p>
+            )}
             {ORDER.map((status) => {
               const group = shown.filter((d) => d.status === status);
               if (!group.length) return null;
@@ -478,27 +732,28 @@ function ListView({ shown, current, party, query, select, openLink, hidden, togg
                       <span className="ml-auto font-normal tabular-nums">{group.length}</span>
                     </button>
                   </h2>
-                  {open && group.map((d) => {
-                    const on = d === current;
-                    return (
-                      <button
-                        key={d.path}
-                        ref={on ? active : undefined}
-                        onClick={() => select(d)}
-                        aria-current={on ? 'page' : undefined}
-                        className={cn(
-                          'flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent',
-                          on && 'bg-accent',
-                        )}
-                      >
-                        <span className="flex items-center gap-2">
-                          <KindBadge kind={d.kind} />
-                          <span className="truncate text-sm font-medium">{d.title}</span>
-                        </span>
-                        <span className="truncate pl-0.5 font-mono text-[11px] text-muted-foreground">{d.name}</span>
-                      </button>
-                    );
-                  })}
+                  {open &&
+                    group.map((d) => {
+                      const on = d === current;
+                      return (
+                        <button
+                          key={d.path}
+                          ref={on ? active : undefined}
+                          onClick={() => select(d)}
+                          aria-current={on ? 'page' : undefined}
+                          className={cn(
+                            'flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent',
+                            on && 'bg-accent',
+                          )}
+                        >
+                          <span className="flex items-center gap-2">
+                            <KindBadge kind={d.kind} />
+                            <span className="truncate text-sm font-medium">{d.title}</span>
+                          </span>
+                          <span className="truncate pl-0.5 font-mono text-[11px] text-muted-foreground">{d.name}</span>
+                        </button>
+                      );
+                    })}
                 </section>
               );
             })}
@@ -507,12 +762,16 @@ function ListView({ shown, current, party, query, select, openLink, hidden, togg
       </div>
 
       <ScrollArea className="h-full">
-        {party ? <AllDone onShow={() => toggleGroup('done')} /> : current ? (
+        {party ? (
+          <AllDone onShow={() => toggleGroup('done')} />
+        ) : current ? (
           <article className="mx-auto max-w-3xl px-8 py-6">
             <div className="mb-6 flex flex-wrap items-center gap-2 border-b pb-4">
               <KindBadge kind={current.kind} />
               <StatusBadge doc={current} />
-              <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={current.path}>{current.path}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={current.path}>
+                {current.path}
+              </span>
               {actions}
             </div>
             <DocBody doc={current} openLink={openLink} />
@@ -527,8 +786,16 @@ function ListView({ shown, current, party, query, select, openLink, hidden, togg
 
 // Cards open in a side panel (GitHub Projects / Linear peek): the board stays in view,
 // ↑↓ or j/k step through the column, "Open in list" leaves the board, Esc closes.
-function KanbanView({ shown, openFull, openLink, ctx }: {
-  shown: Doc[]; openFull: (d: Doc) => void; openLink: (href: string) => boolean; ctx: Ctx;
+function KanbanView({
+  shown,
+  openFull,
+  openLink,
+  ctx,
+}: {
+  shown: Doc[];
+  openFull: (d: Doc) => void;
+  openLink: (href: string) => boolean;
+  ctx: Ctx;
 }) {
   const [peekPath, setPeekPath] = useState<string>();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -544,11 +811,20 @@ function KanbanView({ shown, openFull, openLink, ctx }: {
   // Attached only while the panel is open; useEffectEvent sees the current card without re-subscribing.
   const onKey = useEffectEvent((e: KeyboardEvent) => {
     if (!peek || e.metaKey || e.ctrlKey || e.altKey || isTyping(e) || document.querySelector('[role="menu"]')) return;
-    if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); step(1); }
-    else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
-    else if (e.key === 'o') openFull(peek);
-    else if (e.key === 'a') { e.preventDefault(); setMenuOpen(true); }
-    else if (e.key === 'x') actions(peek, ctx).find((a) => a.key === 'x')?.run();
+    if (e.key === 'j' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      step(1);
+    } else if (e.key === 'k' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      step(-1);
+    } else if (e.key === 'o') openFull(peek);
+    else if (e.key === 'a') {
+      e.preventDefault();
+      setMenuOpen(true);
+    } else if (e.key === 'x')
+      actions(peek, ctx)
+        .find((a) => a.key === 'x')
+        ?.run();
   });
   const open = !!peek;
   useEffect(() => {
@@ -568,19 +844,32 @@ function KanbanView({ shown, openFull, openLink, ctx }: {
               <h2 className="flex items-center gap-2 px-3 py-2.5 text-sm font-semibold">
                 <span className={cn('size-2 rounded-full', DOT[status])} />
                 {LABELS[status]}
-                <Badge variant="secondary" className="ml-auto tabular-nums">{cards.length}</Badge>
+                <Badge variant="secondary" className="ml-auto tabular-nums">
+                  {cards.length}
+                </Badge>
               </h2>
               <ScrollArea className="min-h-0 flex-1">
                 <div className="flex flex-col gap-2 px-2 pb-2">
-                  {!cards.length && (allDone(shown) && status !== 'done'
-                    ? (
+                  {!cards.length &&
+                    (allDone(shown) && status !== 'done' ? (
                       <p className="flex flex-col gap-1 rounded-lg border border-dashed p-4 text-center text-sm">
-                        <span className="text-2xl" aria-hidden="true">{status === 'todo' ? '🎉' : '🦸'}</span>
-                        <span className="font-medium">{status === 'todo' ? 'Nothing left to do!' : 'All Superpowers shipped!'}</span>
-                        {status === 'todo' && <span className="text-xs text-muted-foreground">Let's work on another Superpowers project 🚀</span>}
+                        <span className="text-2xl" aria-hidden="true">
+                          {status === 'todo' ? '🎉' : '🦸'}
+                        </span>
+                        <span className="font-medium">
+                          {status === 'todo' ? 'Nothing left to do!' : 'All Superpowers shipped!'}
+                        </span>
+                        {status === 'todo' && (
+                          <span className="text-xs text-muted-foreground">
+                            Let's work on another Superpowers project 🚀
+                          </span>
+                        )}
                       </p>
-                    )
-                    : <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">Empty</p>)}
+                    ) : (
+                      <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+                        Empty
+                      </p>
+                    ))}
                   {cards.map((d) => (
                     <Card
                       key={d.path}
@@ -588,7 +877,12 @@ function KanbanView({ shown, openFull, openLink, ctx }: {
                       tabIndex={0}
                       aria-label={`Preview ${d.title}`}
                       onClick={() => setPeekPath(d.path)}
-                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPeekPath(d.path); } }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setPeekPath(d.path);
+                        }
+                      }}
                       className={cn(
                         'cursor-pointer gap-2 py-3 transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                         d === peek && 'ring-2 ring-primary',
@@ -614,7 +908,12 @@ function KanbanView({ shown, openFull, openLink, ctx }: {
         })}
       </div>
 
-      <Sheet open={!!peek} onOpenChange={(open) => { if (!open) setPeekPath(undefined); }}>
+      <Sheet
+        open={!!peek}
+        onOpenChange={(open) => {
+          if (!open) setPeekPath(undefined);
+        }}
+      >
         <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-2xl">
           {peek && (
             <>
@@ -627,19 +926,28 @@ function KanbanView({ shown, openFull, openLink, ctx }: {
                 <SheetTitle className="text-lg leading-snug">{peek.title}</SheetTitle>
                 <SheetDescription className="font-mono text-xs">{peek.path}</SheetDescription>
                 <div className="flex items-center gap-1">
-                  <IconButton label="Previous card (k)" onClick={() => step(-1)}><ChevronUp className="size-4" /></IconButton>
-                  <IconButton label="Next card (j)" onClick={() => step(1)}><ChevronDown className="size-4" /></IconButton>
-                  <span className="text-xs text-muted-foreground tabular-nums">{at + 1} of {column.length} in {LABELS[peek.status]}</span>
+                  <IconButton label="Previous card (k)" onClick={() => step(-1)}>
+                    <ChevronUp className="size-4" />
+                  </IconButton>
+                  <IconButton label="Next card (j)" onClick={() => step(1)}>
+                    <ChevronDown className="size-4" />
+                  </IconButton>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {at + 1} of {column.length} in {LABELS[peek.status]}
+                  </span>
                   <div className="ml-auto flex items-center gap-1">
                     <DocActions doc={peek} ctx={ctx} open={menuOpen} onOpenChange={setMenuOpen} />
                     <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => openFull(peek)}>
-                      <Maximize2 className="size-3.5" />Open in list
+                      <Maximize2 className="size-3.5" />
+                      Open in list
                     </Button>
                   </div>
                 </div>
               </SheetHeader>
               <ScrollArea className="min-h-0 flex-1">
-                <div className="px-6 py-5"><DocBody doc={peek} openLink={openLink} /></div>
+                <div className="px-6 py-5">
+                  <DocBody doc={peek} openLink={openLink} />
+                </div>
               </ScrollArea>
             </>
           )}

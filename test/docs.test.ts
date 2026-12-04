@@ -1,17 +1,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { executePrompt, linkSpecs, primaryAction, loadDocs, parseStatus, sortDocs, stepVisible, type Status } from '../src/docs.js';
+import {
+  executePrompt,
+  linkSpecs,
+  primaryAction,
+  loadDocs,
+  parseStatus,
+  sortDocs,
+  stepVisible,
+  type Status,
+} from '../src/docs.js';
 import { wrap, fit } from '../src/tui.js';
 import { makeRepo } from './fixture.js';
 
 test('loadDocs reads plans and specs, skips non-Markdown, falls back to filename title', () => {
   const docs = loadDocs(makeRepo());
-  assert.deepEqual(docs.map((d) => [d.kind, d.status, d.title]), [
-    ['plan', 'in-progress', 'Alpha Plan'],
-    ['plan', 'todo', 'Beta Plan'],
-    ['spec', 'unknown', '2026-01-04-delta'],
-    ['spec', 'done', 'Gamma Spec'],
-  ]);
+  assert.deepEqual(
+    docs.map((d) => [d.kind, d.status, d.title]),
+    [
+      ['plan', 'in-progress', 'Alpha Plan'],
+      ['plan', 'todo', 'Beta Plan'],
+      ['spec', 'unknown', '2026-01-04-delta'],
+      ['spec', 'done', 'Gamma Spec'],
+    ],
+  );
   assert.deepEqual(loadDocs('/definitely/not/here'), []);
 });
 
@@ -47,13 +59,24 @@ test('parseStatus falls back to checkboxes', () => {
 
 test('sortDocs puts unfinished first, done last, newest first in a group', () => {
   const d = (name: string, status: Status) => ({ name, status });
-  const sorted = sortDocs([d('2026-01-01-a.md', 'done'), d('2026-01-01-b.md', 'todo'), d('2026-02-01-c.md', 'todo'), d('x.md', 'in-progress')]);
-  assert.deepEqual(sorted.map((x) => x.name), ['x.md', '2026-02-01-c.md', '2026-01-01-b.md', '2026-01-01-a.md']);
+  const sorted = sortDocs([
+    d('2026-01-01-a.md', 'done'),
+    d('2026-01-01-b.md', 'todo'),
+    d('2026-02-01-c.md', 'todo'),
+    d('x.md', 'in-progress'),
+  ]);
+  assert.deepEqual(
+    sorted.map((x) => x.name),
+    ['x.md', '2026-02-01-c.md', '2026-01-01-b.md', '2026-01-01-a.md'],
+  );
 });
 
 test('wrap and fit respect width', () => {
   const lines = wrap('hello wonderful world\n\n' + 'x'.repeat(12), 10);
-  assert.deepEqual(lines.map((l) => l.text), ['hello', 'wonderful', 'world', '', 'xxxxxxxxxx', 'xx']);
+  assert.deepEqual(
+    lines.map((l) => l.text),
+    ['hello', 'wonderful', 'world', '', 'xxxxxxxxxx', 'xx'],
+  );
   assert.equal(fit('abcdef', 4), 'abc…');
   assert.equal(fit('ab', 4), 'ab  ');
 });
@@ -83,7 +106,14 @@ test('executePrompt asks for the Status line and checkboxes that spview reads', 
 });
 
 test('linkSpecs: a spec with no status of its own takes it from the plans linked to it', () => {
-  const doc = (kind: 'plan' | 'spec', name: string, body: string) => ({ kind, name, body, status: parseStatus(body), plans: undefined as string[] | undefined, fromPlan: undefined as boolean | undefined });
+  const doc = (kind: 'plan' | 'spec', name: string, body: string) => ({
+    kind,
+    name,
+    body,
+    status: parseStatus(body),
+    plans: undefined as string[] | undefined,
+    fromPlan: undefined as boolean | undefined,
+  });
   const docs = linkSpecs([
     doc('spec', 'a-design.md', '# A\n\nNo status here.'),
     doc('plan', 'a.md', '# A plan\n\n**Spec:** [design](../specs/a-design.md)\n\n- [x] one\n- [ ] two'), // in progress, links the spec
@@ -112,9 +142,17 @@ test('primaryAction: execute a plan; a spec opens its plan, else creates one, un
   const newest: D = { kind: 'plan', name: '2026-01-03-p.md', status: 'done' };
   const docs = [old, open, newest];
   assert.deepEqual(primaryAction(old, docs), { kind: 'execute' });
-  assert.deepEqual(primaryAction({ kind: 'spec', name: 's.md', status: 'todo', plans: [old.name, open.name, newest.name] }, docs), { kind: 'open', plan: open }); // unfinished first
-  assert.deepEqual(primaryAction({ kind: 'spec', name: 's.md', status: 'done', plans: [old.name, newest.name] }, docs), { kind: 'open', plan: newest }); // then newest
+  assert.deepEqual(
+    primaryAction({ kind: 'spec', name: 's.md', status: 'todo', plans: [old.name, open.name, newest.name] }, docs),
+    { kind: 'open', plan: open },
+  ); // unfinished first
+  assert.deepEqual(
+    primaryAction({ kind: 'spec', name: 's.md', status: 'done', plans: [old.name, newest.name] }, docs),
+    { kind: 'open', plan: newest },
+  ); // then newest
   assert.deepEqual(primaryAction({ kind: 'spec', name: 's.md', status: 'todo' }, docs), { kind: 'create' });
   assert.equal(primaryAction({ kind: 'spec', name: 's.md', status: 'done' }, docs), null);
-  assert.deepEqual(primaryAction({ kind: 'spec', name: 's.md', status: 'unknown', plans: ['gone.md'] }, docs), { kind: 'create' }); // a stale link is no plan
+  assert.deepEqual(primaryAction({ kind: 'spec', name: 's.md', status: 'unknown', plans: ['gone.md'] }, docs), {
+    kind: 'create',
+  }); // a stale link is no plan
 });

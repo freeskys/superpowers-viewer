@@ -18,7 +18,12 @@ export const ORDER: Status[] = ['in-progress', 'todo', 'unknown', 'done'];
 export const DEFAULT_COLLAPSED: Status[] = ['done'];
 // Kanban column order: work flows left to right.
 export const KANBAN: Status[] = ['todo', 'in-progress', 'done', 'unknown'];
-export const LABELS: Record<Status, string> = { 'in-progress': 'In Progress', todo: 'Todo', unknown: 'No Status', done: 'Done' };
+export const LABELS: Record<Status, string> = {
+  'in-progress': 'In Progress',
+  todo: 'Todo',
+  unknown: 'No Status',
+  done: 'Done',
+};
 
 // Checked in order: "not implemented" must hit todo before "implemented" hits done.
 const RULES: [RegExp, Status][] = [
@@ -53,7 +58,9 @@ function readStatus(text: string): { status: Status; weak: boolean } {
 // Superpowers writes the spec first (brainstorming) and never gives it a status line; the plan
 // (writing-plans) links its spec and carries the progress. So a spec whose own text says nothing about
 // progress takes it from the plans linked to it, in either direction (by filename). Explicit status wins.
-export function linkSpecs<T extends Pick<Doc, 'kind' | 'name' | 'body' | 'status' | 'plans' | 'fromPlan'>>(docs: T[]): T[] {
+export function linkSpecs<T extends Pick<Doc, 'kind' | 'name' | 'body' | 'status' | 'plans' | 'fromPlan'>>(
+  docs: T[],
+): T[] {
   const plans = docs.filter((d) => d.kind === 'plan');
   const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const mentions = (text: string, name: string) => new RegExp(`(?<![\\w-])${esc(name)}(?![\\w-])`).test(text); // whole filename only
@@ -64,7 +71,11 @@ export function linkSpecs<T extends Pick<Doc, 'kind' | 'name' | 'body' | 'status
     spec.plans = linked.map((p) => p.name);
     if (!readStatus(spec.body).weak) continue;
     const s = linked.map((p) => p.status);
-    spec.status = s.every((x) => x === 'done') ? 'done' : s.some((x) => x === 'done' || x === 'in-progress') ? 'in-progress' : 'todo';
+    spec.status = s.every((x) => x === 'done')
+      ? 'done'
+      : s.some((x) => x === 'done' || x === 'in-progress')
+        ? 'in-progress'
+        : 'todo';
     spec.fromPlan = true;
   }
   return docs;
@@ -73,10 +84,14 @@ export function linkSpecs<T extends Pick<Doc, 'kind' | 'name' | 'body' | 'status
 // The doc's main action (x / the primary button). A spec that already has a plan opens it (an unfinished one first,
 // then the newest) instead of creating another; a finished spec with no plan has nothing left to do.
 export type Primary<T> = { kind: 'execute' } | { kind: 'create' } | { kind: 'open'; plan: T } | null;
-export function primaryAction<T extends Pick<Doc, 'kind' | 'name' | 'status' | 'plans'>>(doc: T, docs: T[]): Primary<T> {
+export function primaryAction<T extends Pick<Doc, 'kind' | 'name' | 'status' | 'plans'>>(
+  doc: T,
+  docs: T[],
+): Primary<T> {
   if (doc.kind === 'plan') return { kind: 'execute' };
   const linked = new Set(doc.plans);
-  const plan = docs.filter((d) => d.kind === 'plan' && linked.has(d.name))
+  const plan = docs
+    .filter((d) => d.kind === 'plan' && linked.has(d.name))
     .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || b.name.localeCompare(a.name))[0];
   if (plan) return { kind: 'open', plan };
   return doc.status === 'done' ? null : { kind: 'create' };
@@ -94,7 +109,12 @@ export function sortDocs<T extends Pick<Doc, 'name' | 'status'>>(docs: T[]): T[]
 }
 
 // Index of the next doc from `from` in direction `delta` that is not in a collapsed group; `from` if there is none.
-export function stepVisible<T extends Pick<Doc, 'status'>>(docs: T[], from: number, delta: 1 | -1, collapsed: ReadonlySet<Status>): number {
+export function stepVisible<T extends Pick<Doc, 'status'>>(
+  docs: T[],
+  from: number,
+  delta: 1 | -1,
+  collapsed: ReadonlySet<Status>,
+): number {
   for (let i = from + delta; i >= 0 && i < docs.length; i += delta) if (!collapsed.has(docs[i].status)) return i;
   return from;
 }
@@ -132,7 +152,8 @@ export function readPrompt(rel: string): string {
 
 // Empty state for a repo whose work is all done. Emoji are surrogate pairs only: two code units, two cells,
 // so the TUI's length-based column math stays aligned.
-export const allDone = (docs: Pick<Doc, 'status'>[]): boolean => docs.length > 0 && docs.every((d) => d.status === 'done');
+export const allDone = (docs: Pick<Doc, 'status'>[]): boolean =>
+  docs.length > 0 && docs.every((d) => d.status === 'done');
 export const ALL_DONE = {
   emoji: '🎉 🦸 🚀',
   title: 'All Superpowers shipped!',

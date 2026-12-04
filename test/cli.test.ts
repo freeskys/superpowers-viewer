@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { makeRepo } from './fixture.js';
 
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
-const spview = (...args: string[]) => spawnSync(process.execPath, ['--enable-source-maps', cli, ...args], { encoding: 'utf8' });
+const spview = (...args: string[]) =>
+  spawnSync(process.execPath, ['--enable-source-maps', cli, ...args], { encoding: 'utf8' });
 
 test('defaults to the current directory', () => {
   const r = spawnSync(process.execPath, [cli], { encoding: 'utf8', cwd: makeRepo() });
@@ -30,8 +31,14 @@ test('missing docs dir exits 1 with a message', () => {
 test('piped output lists docs as TSV in status order', () => {
   const r = spview(makeRepo());
   assert.equal(r.status, 0);
-  const rows = r.stdout.trim().split('\n').map((l) => l.split('\t'));
-  assert.deepEqual(rows.map((c) => c[0]), ['In Progress', 'Todo', 'No Status', 'Done']);
+  const rows = r.stdout
+    .trim()
+    .split('\n')
+    .map((l) => l.split('\t'));
+  assert.deepEqual(
+    rows.map((c) => c[0]),
+    ['In Progress', 'Todo', 'No Status', 'Done'],
+  );
   assert.deepEqual(rows[0], ['In Progress', 'plan', 'docs/superpowers/plans/2026-01-01-alpha.md', 'Alpha Plan']);
   assert.equal(rows[2][3], '2026-01-04-delta');
 });

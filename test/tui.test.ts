@@ -11,8 +11,20 @@ import { makeRepo } from './fixture.js';
 process.setMaxListeners(50); // each run() adds one process 'exit' restore hook
 
 const K = {
-  up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D', pageup: '\x1b[5~', pagedown: '\x1b[6~',
-  home: '\x1b[H', end: '\x1b[F', tab: '\t', enter: '\r', ctrlC: '\x03', f5: '\x1b[15~', esc: '\x1b', bs: '\x7f',
+  up: '\x1b[A',
+  down: '\x1b[B',
+  right: '\x1b[C',
+  left: '\x1b[D',
+  pageup: '\x1b[5~',
+  pagedown: '\x1b[6~',
+  home: '\x1b[H',
+  end: '\x1b[F',
+  tab: '\t',
+  enter: '\r',
+  ctrlC: '\x03',
+  f5: '\x1b[15~',
+  esc: '\x1b',
+  bs: '\x7f',
 };
 const wheel = (dir: 'up' | 'down', x: number, y: number) => `\x1b[<${dir === 'up' ? 64 : 65};${x};${y}M`;
 const click = (x: number, y: number) => `\x1b[<0;${x};${y}M\x1b[<0;${x};${y}m`;
@@ -21,15 +33,30 @@ const strip = (s: string) => s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
 // unfold: most tests predate Done being folded by default, so start with every group open.
 function start(root = makeRepo(), cols = 100, rows = 20, unfold = true) {
   let buf = '';
-  const input = Object.assign(new EventEmitter(), { setRawMode: () => input, pause: () => input, resume: () => input }) as unknown as NodeJS.ReadStream;
+  const input = Object.assign(new EventEmitter(), {
+    setRawMode: () => input,
+    pause: () => input,
+    resume: () => input,
+  }) as unknown as NodeJS.ReadStream;
   const output = Object.assign(new EventEmitter(), {
     columns: cols,
     rows,
-    write: (s: string) => { buf += s; return true; },
+    write: (s: string) => {
+      buf += s;
+      return true;
+    },
   }) as unknown as NodeJS.WriteStream;
   const codes: number[] = [];
   const copied: string[] = [];
-  const io: IO = { input, output, exit: (c) => codes.push(c), copy: (text) => { copied.push(text); return 'test clipboard'; } };
+  const io: IO = {
+    input,
+    output,
+    exit: (c) => codes.push(c),
+    copy: (text) => {
+      copied.push(text);
+      return 'test clipboard';
+    },
+  };
   run(root, loadDocs(root), io);
   if (unfold) input.emit('data', Buffer.from('C'));
   return {
@@ -41,7 +68,9 @@ function start(root = makeRepo(), cols = 100, rows = 20, unfold = true) {
     writes: () => buf.length,
     // Last full frame drawn, with ANSI removed.
     screen: () => strip(buf.slice(buf.lastIndexOf('\x1b[H'))),
-    press: (...keys: string[]) => { for (const k of keys) input.emit('data', Buffer.from(k)); },
+    press: (...keys: string[]) => {
+      for (const k of keys) input.emit('data', Buffer.from(k));
+    },
   };
 }
 
@@ -50,17 +79,34 @@ const lines = (screen: string) => screen.split('\r\n');
 const titles = (screen: string) => lines(screen)[1];
 const footer = (screen: string) => lines(screen).at(-1)!;
 const leftOf = (screen: string, row: number) => lines(screen)[row].split('│')[0];
-const leftPanel = (screen: string) => lines(screen).slice(2, -1).map((l) => leftOf(l, 0)).join('\n');
+const leftPanel = (screen: string) =>
+  lines(screen)
+    .slice(2, -1)
+    .map((l) => leftOf(l, 0))
+    .join('\n');
 const rowOf = (screen: string, text: string) => lines(screen).findIndex((l) => leftOf(l, 0).includes(text));
 
 test('parseInput splits keys and mouse events', () => {
-  assert.deepEqual(parseInput('j\x1b[A\x1b[<65;50;3M\x1b[<64;2;4M\x1b[<0;5;6M\x1b[<0;5;6m\x1b[<66;1;1M\x1b[<1;1;1M\x1b[<32;1;1M'), [
-    { key: 'j' }, { key: 'up' },
-    { mouse: 'down', x: 50, y: 3 }, { mouse: 'up', x: 2, y: 4 }, { mouse: 'click', x: 5, y: 6 }, { mouse: 'release', x: 5, y: 6 },
-    { mouse: 'drag', x: 1, y: 1 },
-  ]);
+  assert.deepEqual(
+    parseInput('j\x1b[A\x1b[<65;50;3M\x1b[<64;2;4M\x1b[<0;5;6M\x1b[<0;5;6m\x1b[<66;1;1M\x1b[<1;1;1M\x1b[<32;1;1M'),
+    [
+      { key: 'j' },
+      { key: 'up' },
+      { mouse: 'down', x: 50, y: 3 },
+      { mouse: 'up', x: 2, y: 4 },
+      { mouse: 'click', x: 5, y: 6 },
+      { mouse: 'release', x: 5, y: 6 },
+      { mouse: 'drag', x: 1, y: 1 },
+    ],
+  );
   assert.deepEqual(parseInput('\x1bOB\x03 \t\r\x1b\x7f'), [
-    { key: 'down' }, { key: 'ctrl-c' }, { key: 'space' }, { key: 'tab' }, { key: 'return' }, { key: 'escape' }, { key: 'backspace' },
+    { key: 'down' },
+    { key: 'ctrl-c' },
+    { key: 'space' },
+    { key: 'tab' },
+    { key: 'return' },
+    { key: 'escape' },
+    { key: 'backspace' },
   ]);
 });
 
@@ -69,7 +115,10 @@ test('list view: tabs, status groups unfinished first, pane titles, mouse on', (
   const s = t.screen();
   assert.match(lines(s)[0], /spview\s+1 List\s+2 Kanban .*4 docs/);
   const order = ['◐ In Progress (1)', '○ Todo (1)', '? No Status (1)', '✓ Done (1)'].map((h) => s.indexOf(h));
-  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  assert.deepEqual(
+    [...order].sort((a, b) => a - b),
+    order,
+  );
   assert.ok(order.every((i) => i >= 0));
   assert.match(titles(s), /Docs 1\/4 .*plan · In Progress · 2026-01-01-alpha\.md\s+Top/);
   assert.match(s, /# not a heading/);
@@ -173,7 +222,7 @@ test('filter narrows list and kanban, keeps the selection, and clears with esc',
   t.press('j', '/');
   assert.match(footer(t.screen()), /^ \/▏/);
   t.press('b', 'e', 't', 'a');
-  let s = t.screen();
+  const s = t.screen();
   assert.match(titles(s), /Docs 1\/1\s+\/beta/);
   assert.ok(!s.includes('Alpha Plan'));
   t.press(K.bs, K.bs, K.bs, K.bs, 'z', ' ', 'q');
@@ -439,12 +488,15 @@ test('tiny terminals show a notice; missing sizes fall back to 80x24', () => {
 test('action menu: open with a, pick by letter, arrows, enter, click; confirmation closes on any key', () => {
   const t = start();
   t.press('a');
-  let s = t.screen();
+  const s = t.screen();
   assert.match(s, /Actions · Alpha Plan/);
   assert.match(s, /x\s+Execute plan: copy prompt/);
   assert.match(footer(s), /enter run/);
   t.press('x');
-  assert.match(t.copied[0], /superpowers:subagent-driven-development to implement the plan at docs\/superpowers\/plans\/2026-01-01-alpha\.md/);
+  assert.match(
+    t.copied[0],
+    /superpowers:subagent-driven-development to implement the plan at docs\/superpowers\/plans\/2026-01-01-alpha\.md/,
+  );
   assert.ok(t.copied[0].includes(path.resolve(t.root, 'docs/superpowers/plans/2026-01-01-alpha.md')));
   assert.match(t.screen(), /Execute-plan prompt copied to test clipboard/);
   t.press('j'); // any key closes, and does not move the selection
@@ -460,7 +512,10 @@ test('action menu: open with a, pick by letter, arrows, enter, click; confirmati
   t.press('a');
   const row = lines(t.screen()).findIndex((l) => l.includes('Copy "read this doc" prompt'));
   t.press(click(50, row + 1));
-  assert.equal(t.copied[2], 'Read docs/superpowers/plans/2026-01-01-alpha.md and summarise its goal, current status, and the work that remains.');
+  assert.equal(
+    t.copied[2],
+    'Read docs/superpowers/plans/2026-01-01-alpha.md and summarise its goal, current status, and the work that remains.',
+  );
   t.press(click(1, 1));
   t.press('a', click(1, 1)); // clicking outside the items closes the menu
   assert.doesNotMatch(t.screen(), /Actions ·/);
@@ -480,7 +535,10 @@ test('reload keeps the kanban cursor on a card whose status changed', () => {
   const t = start();
   t.press('2', K.down); // Todo column holds Beta only, so move to In Progress then back
   t.press(K.left);
-  fs.writeFileSync(path.join(t.root, 'docs/superpowers/plans/2026-01-02-beta.md'), '# Beta Plan\n\n> **Status: IN PROGRESS.**\n');
+  fs.writeFileSync(
+    path.join(t.root, 'docs/superpowers/plans/2026-01-02-beta.md'),
+    '# Beta Plan\n\n> **Status: IN PROGRESS.**\n',
+  );
   t.press('r', 'a');
   assert.match(t.screen(), /Actions · Beta Plan/);
   t.press(K.esc);
@@ -490,13 +548,17 @@ test('reload keeps the kanban cursor on a card whose status changed', () => {
 test('watches plans and specs and redraws when a doc changes', async () => {
   const t = start();
   await new Promise((r) => setTimeout(r, 100)); // macOS FSEvents needs a moment to arm
-  fs.writeFileSync(path.join(t.root, 'docs/superpowers/specs/2026-01-04-delta.md'), '# Delta\n\n> **Status: IN PROGRESS.**\n');
+  fs.writeFileSync(
+    path.join(t.root, 'docs/superpowers/specs/2026-01-04-delta.md'),
+    '# Delta\n\n> **Status: IN PROGRESS.**\n',
+  );
   for (let i = 0; i < 40 && !t.screen().includes('In Progress (2)'); i++) await new Promise((r) => setTimeout(r, 50));
   assert.match(t.screen(), /In Progress \(2\)/);
   t.press('q');
 });
 
-const drag = (x0: number, y0: number, x1: number, y1: number) => `\x1b[<0;${x0};${y0}M\x1b[<32;${x1};${y1}M\x1b[<0;${x1};${y1}m`;
+const drag = (x0: number, y0: number, x1: number, y1: number) =>
+  `\x1b[<0;${x0};${y0}M\x1b[<32;${x1};${y1}M\x1b[<0;${x1};${y1}m`;
 
 test('selectedText rejoins soft-wrapped lines and keeps real line breaks', () => {
   const lines = wrap('hello wonderful world\nnext line', 10); // hello / wonderful / world / next line
@@ -541,7 +603,10 @@ function doneRepo(): string {
   fs.mkdirSync(path.join(root, 'docs/superpowers/plans'), { recursive: true });
   fs.mkdirSync(path.join(root, 'docs/superpowers/specs'), { recursive: true });
   fs.writeFileSync(path.join(root, 'docs/superpowers/plans/2026-01-01-a.md'), '# A Plan\n\n- [x] one\n');
-  fs.writeFileSync(path.join(root, 'docs/superpowers/specs/2026-01-01-a.md'), '# A Spec\n\n> **Status: Approved; implementation completed.**\n');
+  fs.writeFileSync(
+    path.join(root, 'docs/superpowers/specs/2026-01-01-a.md'),
+    '# A Spec\n\n> **Status: Approved; implementation completed.**\n',
+  );
   return root;
 }
 
@@ -614,8 +679,14 @@ test('x on a spec with a plan opens the plan; a done spec without one has no mai
   fs.mkdirSync(path.join(root, 'docs/superpowers/plans'), { recursive: true });
   fs.mkdirSync(path.join(root, 'docs/superpowers/specs'), { recursive: true });
   fs.writeFileSync(path.join(root, 'docs/superpowers/specs/2026-01-01-x-design.md'), '# X Design\n');
-  fs.writeFileSync(path.join(root, 'docs/superpowers/specs/2026-01-02-y-design.md'), '# Y Design\n\n> **Status: IMPLEMENTED.**\n');
-  fs.writeFileSync(path.join(root, 'docs/superpowers/plans/2026-01-01-x.md'), '# X Plan\n\n**Spec:** 2026-01-01-x-design.md\n\n- [ ] one\n');
+  fs.writeFileSync(
+    path.join(root, 'docs/superpowers/specs/2026-01-02-y-design.md'),
+    '# Y Design\n\n> **Status: IMPLEMENTED.**\n',
+  );
+  fs.writeFileSync(
+    path.join(root, 'docs/superpowers/plans/2026-01-01-x.md'),
+    '# X Plan\n\n**Spec:** 2026-01-01-x-design.md\n\n- [ ] one\n',
+  );
   const t = start(root);
   t.press('j'); // X Design (Todo, from its plan)
   assert.match(titles(t.screen()), /x-design/);

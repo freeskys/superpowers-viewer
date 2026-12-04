@@ -1,5 +1,11 @@
 # superpowers-viewer
 
+[![CI](https://github.com/freeskys/superpowers-viewer/actions/workflows/ci.yml/badge.svg)](https://github.com/freeskys/superpowers-viewer/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/freeskys/superpowers-viewer)](LICENSE)
+[![Node](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Ffreeskys%2Fsuperpowers-viewer%2Fmain%2Fpackage.json&query=%24.engines.node&label=node&logo=nodedotjs)](package.json)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)](tsconfig.json)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](https://github.com/freeskys/superpowers-viewer/pulls)
+
 > See what's planned, in progress, and done — in your terminal or your browser.
 
 A tiny viewer for the plans and specs that [Superpowers](https://github.com/obra/superpowers) writes to `docs/superpowers/`.
@@ -34,7 +40,7 @@ A tiny viewer for the plans and specs that [Superpowers](https://github.com/obra
 npm install -g superpowers-viewer
 ```
 
-Requires Node 18 or later.
+Requires Node 22 or later.
 
 ## Usage
 
@@ -52,11 +58,11 @@ spview ../other-repo    # view another repository
 spview | cat            # plain list for scripts: status, kind, path, title
 ```
 
-| Flag | |
-| --- | --- |
-| `--tui` | Terminal viewer (default) |
-| `--web` | Local web viewer. It binds to `127.0.0.1` only and uses the next free port if the chosen one is busy |
-| `--port <n>` | Port for `--web` (default `4747`) |
+| Flag         |                                                                                                      |
+| ------------ | ---------------------------------------------------------------------------------------------------- |
+| `--tui`      | Terminal viewer (default)                                                                            |
+| `--web`      | Local web viewer. It binds to `127.0.0.1` only and uses the next free port if the chosen one is busy |
+| `--port <n>` | Port for `--web` (default `4747`)                                                                    |
 
 ### Or let your AI agent do it
 
@@ -73,24 +79,24 @@ Then tell me to run `spview` (terminal) or `spview --web` (browser) to browse th
 
 The terminal and web viewers share the same keys.
 
-| Key | Action |
-| --- | --- |
-| `↑` `↓` / `j` `k` | Select a doc, or scroll the doc when it has focus |
-| `←` `→` / `h` `l` | Focus list / doc · move column (kanban) |
-| `Enter` / `space` | Read the doc · preview the card beside the board (kanban) |
-| `o` | Open the kanban card in List view |
-| `Esc` | Close the preview · clear the filter |
-| `PgUp` `PgDn` / `space` `b` | Page the doc |
-| `g` / `G` | Top / bottom of the doc |
-| `1` / `2` / `Tab` | List / kanban / toggle |
-| `c` / `C` | Collapse or expand the current status group / all groups (click a group header too) |
-| `/` | Filter by title or filename; `Esc` clears |
-| `x` | The doc's main action: **Execute plan** on a plan; on a spec, **Open plan** if one links to it, else **Create plan** |
-| `a` | Action menu for the doc or card (see below) |
-| `e` | Open the doc in `$VISUAL` / `$EDITOR` (terminal) |
-| `r` | Reload from disk (both viewers also watch the files) |
-| `?` | Help |
-| `q` | Quit |
+| Key                         | Action                                                                                                               |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `↑` `↓` / `j` `k`           | Select a doc, or scroll the doc when it has focus                                                                    |
+| `←` `→` / `h` `l`           | Focus list / doc · move column (kanban)                                                                              |
+| `Enter` / `space`           | Read the doc · preview the card beside the board (kanban)                                                            |
+| `o`                         | Open the kanban card in List view                                                                                    |
+| `Esc`                       | Close the preview · clear the filter                                                                                 |
+| `PgUp` `PgDn` / `space` `b` | Page the doc                                                                                                         |
+| `g` / `G`                   | Top / bottom of the doc                                                                                              |
+| `1` / `2` / `Tab`           | List / kanban / toggle                                                                                               |
+| `c` / `C`                   | Collapse or expand the current status group / all groups (click a group header too)                                  |
+| `/`                         | Filter by title or filename; `Esc` clears                                                                            |
+| `x`                         | The doc's main action: **Execute plan** on a plan; on a spec, **Open plan** if one links to it, else **Create plan** |
+| `a`                         | Action menu for the doc or card (see below)                                                                          |
+| `e`                         | Open the doc in `$VISUAL` / `$EDITOR` (terminal)                                                                     |
+| `r`                         | Reload from disk (both viewers also watch the files)                                                                 |
+| `?`                         | Help                                                                                                                 |
+| `q`                         | Quit                                                                                                                 |
 
 When every doc is Done, the list shows a 🎉 "All Superpowers shipped!" page in place of a doc (unfold Done with `c` to read them) and the empty kanban columns cheer you on.
 
@@ -102,21 +108,21 @@ In the terminal, clicking selects a doc or opens a card, and the wheel scrolls t
 
 Each doc's main button (`x` in both viewers) follows where it is in the Superpowers flow:
 
-| Doc | Main action |
-| --- | --- |
-| Plan | **Execute plan**: copies the execute prompt |
-| Spec with a linked plan | **Open plan**: jumps to it (an unfinished one first, else the newest) |
-| Spec without a plan | **Create plan**: copies the writing-plans prompt |
-| Done spec without a plan | None; nothing left to do |
+| Doc                      | Main action                                                           |
+| ------------------------ | --------------------------------------------------------------------- |
+| Plan                     | **Execute plan**: copies the execute prompt                           |
+| Spec with a linked plan  | **Open plan**: jumps to it (an unfinished one first, else the newest) |
+| Spec without a plan      | **Create plan**: copies the writing-plans prompt                      |
+| Done spec without a plan | None; nothing left to do                                              |
 
 Press `a`, or click `⋯`, for everything: Press `a`, or click `⋯`, for everything:
 
-| Key | Action |
-| --- | --- |
+| Key | Action                                                                                                                                                                    |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `x` | The main action above. The execute prompt targets `superpowers:subagent-driven-development` (or `executing-plans`); the create prompt targets `superpowers:writing-plans` |
-| `p` | Copy the doc's repo-relative path |
-| `y` | Copy a "read this doc and summarise what remains" prompt |
-| `e` | Open in `$EDITOR` (terminal) or the OS default app (web) |
+| `p` | Copy the doc's repo-relative path                                                                                                                                         |
+| `y` | Copy a "read this doc and summarise what remains" prompt                                                                                                                  |
+| `e` | Open in `$EDITOR` (terminal) or the OS default app (web)                                                                                                                  |
 
 Paste the prompt into your coding agent. Superpowers tracks progress in the agent's own to-do list and ledger, so the prompt also asks the agent to keep the doc current: set `> **Status: IN PROGRESS.**`, tick each task's `- [ ]` once it passes review, and set `> **Status: IMPLEMENTED.**` at the end. It names the doc's absolute path, so an agent working in a git worktree updates the copy that `spview` watches. Leave `spview` open and the doc moves across the board as the agent works.
 
@@ -127,9 +133,9 @@ Paste the prompt into your coding agent. Superpowers tracks progress in the agen
 `spview` reads the first status line in each doc:
 
 ```md
-> **Status: NOT IMPLEMENTED.**      → Todo
-**Status:** In progress              → In Progress
-status: done   (front matter)        → Done
+> **Status: NOT IMPLEMENTED.** → Todo
+> **Status:** In progress → In Progress
+> status: done (front matter) → Done
 ```
 
 Clauses are read in order and the first one naming a status wins, so `Approved; implementation completed` is **Done**, while a bare `Approved` (a design that passed brainstorming's approval but isn't built yet) is **Todo**. With no status line, checkboxes decide: none ticked is **Todo**, some is **In Progress**, and all is **Done**. A doc with neither lands in **No Status**.
@@ -150,6 +156,9 @@ Superpowers writes the spec first and never gives it a status, so a spec with no
 npm install         # also builds the CLI and web app
 npm test            # build + tests
 npm run coverage    # fails below 80% (Node ≥ 22.8)
+npm run lint        # ESLint
+npm run format      # Prettier (CI runs format:check)
+npm run typecheck   # tsc for CLI + web
 npm run dev:web     # Vite dev server for the web app; run `spview --web` alongside for the API
 ```
 

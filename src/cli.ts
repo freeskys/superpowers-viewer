@@ -26,7 +26,12 @@ let args;
 try {
   args = parseArgs({
     allowPositionals: true,
-    options: { tui: { type: 'boolean' }, web: { type: 'boolean' }, port: { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+    options: {
+      tui: { type: 'boolean' },
+      web: { type: 'boolean' },
+      port: { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
   });
 } catch (err) {
   fail((err as Error).message);
@@ -39,7 +44,8 @@ if (values.help) {
 if (values.tui && values.web) fail('choose one of --tui or --web');
 if (positionals.length > 1) fail('expected at most one repo-dir');
 const port = values.port === undefined ? undefined : Number(values.port);
-if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port <= 65535)) fail(`invalid --port "${values.port}"`);
+if (port !== undefined && !(Number.isInteger(port) && port >= 0 && port <= 65535))
+  fail(`invalid --port "${values.port}"`);
 if (port !== undefined && !values.web) fail('--port only applies to --web');
 
 const root = path.resolve(positionals[0] ?? '.');
