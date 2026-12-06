@@ -403,29 +403,38 @@ function refreshedPath(groups: DocGroup[], previousGroups: DocGroup[], path: str
   return (survivingGroup(matches) ?? survivingGroup(groups))?.docs[0].path ?? '';
 }
 
+function refreshedPreviewPath(
+  groups: DocGroup[],
+  matches: DocGroup[],
+  previous: { groups: DocGroup[]; matches: DocGroup[] },
+  path: string,
+) {
+  const retained = refreshedPath(groups, previous.groups, path, matches);
+  if (!retained || findGroup(matches, retained)) return retained;
+  const oldGroup = findGroup(previous.groups, path);
+  // A singleton already outside the results can be the surviving member of a linked preview.
+  return oldGroup && (oldGroup.docs.length > 1 || !previous.matches.includes(oldGroup)) ? retained : '';
+}
+
 function usePeekPath(groups: DocGroup[], matches: DocGroup[]) {
   const [path, setPath] = useState('');
-  const [previousGroups, setPreviousGroups] = useState(groups);
-  if (previousGroups !== groups) {
-    setPreviousGroups(groups);
-    setPath(refreshedPath(groups, previousGroups, path, matches));
+  const [previous, setPrevious] = useState({ groups, matches });
+  if (previous.groups !== groups || previous.matches !== matches) {
+    setPrevious({ groups, matches });
+    if (previous.groups !== groups) setPath(refreshedPreviewPath(groups, matches, previous, path));
+    else if (!findGroup(matches, path)) setPath('');
   }
   return [path, setPath] as const;
 }
 
 function useListSelection(groups: DocGroup[], matches: DocGroup[], query: string) {
-  const [selection, setSelection] = useState(() => ({ groups, query, selected: hashPath(), displayed: '' }));
+  const [selection, setSelection] = useState(() => ({ groups, matches, query, selected: hashPath(), displayed: '' }));
   const select = useCallback((path: string) => {
     setSelection((previous) => ({ ...previous, selected: path, displayed: path }));
   }, []);
   if (selection.groups !== groups || selection.query !== query) {
     const sameFilter = query !== '' && query === selection.query;
-    let retained = sameFilter ? refreshedPath(groups, selection.groups, selection.displayed, matches) : '';
-    if (retained && !findGroup(matches, retained)) {
-      const previous = findGroup(selection.groups, selection.displayed);
-      // A singleton already outside the filter can be the surviving member of a linked preview.
-      if (previous?.docs.length === 1 && filterDocs(previous.docs, query).length) retained = '';
-    }
+    const retained = sameFilter ? refreshedPreviewPath(groups, matches, selection, selection.displayed) : '';
     // A filtered preview can be temporary. Keep the unfiltered selection unless it was also the displayed doc.
     const retainedSelection = selection.displayed === selection.selected ? retained : '';
     const selected =
@@ -436,7 +445,7 @@ function useListSelection(groups: DocGroup[], matches: DocGroup[], query: string
           groups[0]?.docs[0].path ||
           '';
     const displayed = retained || (findGroup(matches, selected) ? selected : (matches[0]?.docs[0].path ?? ''));
-    setSelection({ groups, query, selected, displayed });
+    setSelection({ groups, matches, query, selected, displayed });
   }
   return [selection.selected, selection.displayed, select] as const;
 }
@@ -546,15 +555,9 @@ export function App() {
   const [selected, displayed, setSelected] = useListSelection(groups, matches, query);
   const currentGroup = findGroup(groups, displayed);
   const current = currentGroup?.docs.find((doc) => doc.path === displayed);
-  // Keep a surviving preview's group reachable when a live refresh removes its only filter match.
-  const shown = useMemo(() => {
-    if (!currentGroup || matches.includes(currentGroup)) return matches;
-    const visible = new Set(matches).add(currentGroup);
-    return groups.filter((group) => visible.has(group));
-  }, [groups, matches, currentGroup]);
   const shownDocs = useMemo(
-    () => shown.flatMap((group) => group.docs.map((doc) => ({ doc, status: group.status }))),
-    [shown],
+    () => matches.flatMap((group) => group.docs.map((doc) => ({ doc, status: group.status }))),
+    [matches],
   );
 
   const selectPath = useCallback(
@@ -749,7 +752,7 @@ export function App() {
         <main className="min-h-0 flex-1 overflow-hidden">
           {view === 'list' ? (
             <ListView
-              shown={shown}
+              shown={matches}
               current={current}
               currentGroup={currentGroup}
               finished={allDone(docs)}
@@ -771,6 +774,7 @@ export function App() {
               }}
               openLink={openLink}
               ctx={ctx}
+              focusFilter={() => search.current?.focus()}
             />
           )}
         </main>
@@ -1047,16 +1051,19 @@ function KanbanView({
   openFull,
   openLink,
   ctx,
+  focusFilter,
 }: {
   groups: DocGroup[];
   shown: DocGroup[];
   openFull: (d: Doc) => void;
   openLink: (href: string) => boolean;
   ctx: Ctx;
+  focusFilter: () => void;
 }) {
   const [peekPath, setPeekPath] = usePeekPath(groups, shown);
   const [menuOpen, setMenuOpen] = useState(false);
   const columns = KANBAN.filter((s) => s !== 'unknown' || shown.some((d) => d.status === s));
+  const finished = shown.length > 0 && shown.every((group) => allDone(group.docs));
   const peekGroup = findGroup(groups, peekPath);
   const peek = peekGroup?.docs.find((doc) => doc.path === peekPath);
   const column = shown.filter((group) => group.status === peekGroup?.status);
@@ -1112,7 +1119,7 @@ function KanbanView({
               <ScrollArea className="min-h-0 flex-1">
                 <div className="flex flex-col gap-2 px-2 pb-2">
                   {!cards.length &&
-                    (allDone(shown) && status !== 'done' ? (
+                    (finished && status !== 'done' ? (
                       <p className="flex flex-col gap-1 rounded-lg border border-dashed p-4 text-center text-sm">
                         <span className="text-2xl" aria-hidden="true">
                           {status === 'todo' ? '🎉' : '🦸'}
@@ -1195,14 +1202,14 @@ function KanbanView({
           // Radix focuses the first button, "Previous card", whose tooltip opens on focus. Focus the panel instead.
           onOpenAutoFocus={(e) => {
             e.preventDefault();
-            returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            const active = document.activeElement;
+            returnFocus.current = active instanceof HTMLElement && active !== document.body ? active : null;
             (e.currentTarget as HTMLElement).focus();
           }}
           onCloseAutoFocus={(e) => {
-            if (returnFocus.current?.isConnected) {
-              e.preventDefault();
-              returnFocus.current.focus();
-            }
+            e.preventDefault();
+            if (returnFocus.current?.isConnected) returnFocus.current.focus();
+            else focusFilter();
           }}
         >
           {peek && peekGroup && (
