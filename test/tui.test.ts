@@ -95,6 +95,83 @@ const leftPanel = (screen: string) =>
     .join('\n');
 const rowOf = (screen: string, text: string) => lines(screen).findIndex((l) => leftOf(l, 0).includes(text));
 
+function linkedRepo(): string {
+  const root = makeRepo();
+  fs.appendFileSync(path.join(root, 'docs/superpowers/plans/2026-01-01-alpha.md'), '\n**Spec:** 2026-01-03-gamma.md\n');
+  return root;
+}
+
+test('linked List members share a status section and stay visible when only the plan matches', () => {
+  const t = start(linkedRepo());
+  assert.match(leftPanel(t.screen()), /In Progress \(2\)[^\n]*\n[^\n]*Gamma Spec[^\n]*\n[^\n]*Alpha Plan/);
+  assert.doesNotMatch(leftPanel(t.screen()), /Done/);
+  t.press('j');
+  assert.match(titles(t.screen()), /plan · In Progress · .*alpha/);
+  t.press('/', 'Alpha', K.enter, ']', ']');
+  assert.match(titles(t.screen()), /Docs 2\/2\s+\/Alpha.*alpha/);
+  t.press('[');
+  assert.match(titles(t.screen()), /Docs 1\/2\s+\/Alpha.*spec · Done · .*gamma/);
+  assert.match(footer(t.screen()), /\[\/\].*Spec.*Plan/i);
+  t.press(click(4, rowOf(t.screen(), 'Alpha Plan') + 1));
+  assert.match(titles(t.screen()), /Docs 2\/2\s+\/Alpha.*alpha/);
+  t.press(K.esc, 'j');
+  assert.match(titles(t.screen()), /beta/);
+  assert.doesNotMatch(footer(t.screen()), /\[\/\]/);
+});
+
+test('one Kanban card previews both linked members and switches the active action', () => {
+  const t = start(linkedRepo(), 110, 20, false, false);
+  assert.match(t.screen(), /In Progress \(1\)/);
+  assert.match(t.screen(), /Done \(0\)/);
+  assert.match(t.screen(), /Gamma Spec/);
+  assert.doesNotMatch(t.screen(), /Alpha Plan/);
+  t.press('/', 'Alpha', K.enter, click(40, 4), 'm');
+  assert.match(titles(t.screen()), /spec · Done · .*gamma.*raw/);
+  assert.match(footer(t.screen()), /\[\/\].*Spec.*Plan/i);
+  t.press(']', K.pagedown, 'j');
+  assert.match(titles(t.screen()), /plan · In Progress · .*alpha.*raw\s+\d+%/);
+  t.press('a', 'p');
+  assert.deepEqual(t.copied, ['docs/superpowers/plans/2026-01-01-alpha.md']);
+  t.press('z', '[', ']');
+  assert.match(titles(t.screen()), /plan · In Progress · .*alpha.*raw\s+Top/);
+  t.press('[', 'o');
+  assert.match(titles(t.screen()), /Docs 1\/2\s+\/Alpha.*spec · Done · .*gamma.*raw/);
+});
+
+test('Kanban refresh follows a moving group and falls back within it when the open member is deleted', () => {
+  const t = start(linkedRepo(), 110, 20, false, false);
+  t.press(K.enter, ']');
+  assert.match(titles(t.screen()), /plan · In Progress · .*alpha/);
+  const plan = path.join(t.root, 'docs/superpowers/plans/2026-01-01-alpha.md');
+  fs.appendFileSync(plan, '\nStatus: done\n');
+  t.press('r');
+  assert.match(titles(t.screen()), /Done \(1\).*plan · Done · .*alpha/);
+  fs.rmSync(plan);
+  t.press('r');
+  assert.match(titles(t.screen()), /Done \(1\).*spec · Done · .*gamma/);
+  assert.match(footer(t.screen()), /next card/);
+});
+
+test('the preview cycles through every spec and plan in a group with a shared plan', () => {
+  const root = linkedRepo();
+  fs.writeFileSync(
+    path.join(root, 'docs/superpowers/specs/2026-02-01-other.md'),
+    '# Other Spec\n\n**Plan:** 2026-01-01-alpha.md\n',
+  );
+  fs.appendFileSync(path.join(root, 'docs/superpowers/plans/2026-01-02-beta.md'), '\n**Spec:** 2026-01-03-gamma.md\n');
+  const t = start(root, 110, 20, false, false);
+  assert.match(t.screen(), /Todo \(0\).*In Progress \(1\).*Done \(0\)/);
+  t.press(K.enter);
+  assert.match(footer(t.screen()), /\[\/\] 2 Specs · 2 Plans/);
+  for (const name of ['other', 'gamma', 'beta', 'alpha', 'other']) {
+    assert.match(titles(t.screen()), new RegExp(`-${name}\\.md`));
+    t.press(']');
+  }
+  t.press('[', '[', '1');
+  assert.match(titles(t.screen()), /Docs 4\/5.*alpha/);
+  assert.match(leftPanel(t.screen()), /Other Spec\s*\n[^\n]*Gamma Spec\s*\n[^\n]*Beta Plan\s*\n[^\n]*Alpha Plan/);
+});
+
 test('parseInput splits keys and mouse events', () => {
   assert.deepEqual(
     parseInput('j\x1b[A\x1b[<65;50;3M\x1b[<64;2;4M\x1b[<0;5;6M\x1b[<0;5;6m\x1b[<66;1;1M\x1b[<1;1;1M\x1b[<32;1;1M'),
@@ -732,7 +809,6 @@ test('a spec without a status line follows its plan, live, and says so', async (
   fs.writeFileSync(path.join(root, 'docs/superpowers/specs/2026-01-01-x-design.md'), '# X Design\n\nNo status.\n');
   fs.writeFileSync(plan, '# X Plan\n\n**Spec:** `docs/superpowers/specs/2026-01-01-x-design.md`\n\n- [ ] one\n');
   const t = start(root);
-  t.press('j');
   assert.match(titles(t.screen()), /spec · Todo \(from plan\) · 2026-01-01-x-design\.md/);
   await new Promise((r) => setTimeout(r, 100)); // macOS FSEvents needs a moment to arm
   fs.writeFileSync(plan, '# X Plan\n\n**Spec:** `docs/superpowers/specs/2026-01-01-x-design.md`\n\n- [x] one\n');
@@ -755,7 +831,6 @@ test('x on a spec with a plan opens the plan; a done spec without one has no mai
     '# X Plan\n\n**Spec:** 2026-01-01-x-design.md\n\n- [ ] one\n',
   );
   const t = start(root);
-  t.press('j'); // X Design (Todo, from its plan)
   assert.match(titles(t.screen()), /x-design/);
   assert.match(footer(t.screen()), /x open plan/);
   t.press('a');

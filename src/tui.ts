@@ -3,7 +3,7 @@ import { relative, resolve } from 'node:path';
 import {
   allDone,
   executePrompt,
-  filterDocs,
+  groupDocs,
   loadDocs,
   primaryAction,
   readPrompt,
@@ -66,6 +66,7 @@ const HELP: [string, string][] = [
   ['enter', 'read doc   (kanban: preview card)'],
   ['space', 'kanban: preview card'],
   ['o', 'kanban: open card in list view'],
+  ['[ ]', 'switch between linked documents in the preview'],
   ['esc', 'close preview / clear filter'],
   ['PgUp PgDn  b space', 'page the doc'],
   ['g G', 'top / bottom of the doc'],
@@ -314,12 +315,13 @@ export function run(
     focus: 'list' as 'list' | 'doc', // list mode: which pane ↑↓ act on
     sel: 0,
     scroll: 0,
-    page: 10, // list: selected doc (index into shown()), doc scroll
+    page: 10, // list: selected doc (index into view.list), doc scroll
     top: 0,
     follow: true, // list: list scroll; follow = bring selection into view on next render
     col: 0,
     row: 0,
     peek: false, // kanban cursor; peek = preview pane open
+    member: '', // kanban: path of the active member of the selected group
     query: '',
     typing: false,
     help: false,
@@ -343,7 +345,29 @@ export function run(
   };
   const out = io.output;
   const copy = io.copy ?? systemCopy(out);
-  const current = (): Doc | undefined => (st.mode === 'list' ? shown()[st.sel] : columns()[st.col]?.docs[st.row]);
+  function groupViews() {
+    const groups = groupDocs(all, st.query);
+    return {
+      list: groups.flatMap((group) => group.docs.map((doc) => ({ doc, group, status: group.status }))),
+      columns: KANBAN.map((status) => ({ status, groups: groups.filter((g) => g.status === status) })).filter(
+        (c) => c.status !== 'unknown' || c.groups.length,
+      ),
+    };
+  }
+  let view = groupViews();
+  const card = () => view.columns[st.col]?.groups[st.row];
+  const currentGroup = () => (st.mode === 'list' ? view.list[st.sel]?.group : card());
+  const current = (): Doc | undefined => {
+    if (st.mode === 'list') return view.list[st.sel]?.doc;
+    const docs = card()?.docs;
+    return docs?.find((d) => d.path === st.member) ?? docs?.[0];
+  };
+  const listIndex = (d: Doc | undefined) => view.list.findIndex(({ doc }) => doc === d);
+  const kinds = (docs: Doc[]) => {
+    const specs = docs.filter((d) => d.kind === 'spec').length;
+    const plans = docs.length - specs;
+    return `${specs > 1 ? `${specs} Specs` : 'Spec'} · ${plans > 1 ? `${plans} Plans` : 'Plan'}`;
+  };
   const rel = (d: Doc) => relative(root, d.path) || d.path;
   const put = (what: string, text: string) => {
     st.copied = { what, where: copy(text), text };
@@ -374,15 +398,10 @@ export function run(
     const p = primaryAction(d, all);
     return p ? [['x', p.kind === 'execute' ? 'execute plan' : p.kind === 'create' ? 'create plan' : 'open plan']] : [];
   };
-  const shown = () => filterDocs(all, st.query);
   const hidden = (): ReadonlySet<Status> => (st.query ? new Set() : st.collapsed);
-  const columns = () =>
-    KANBAN.map((status) => ({ status, docs: shown().filter((d) => d.status === status) })).filter(
-      (c) => c.status !== 'unknown' || c.docs.length,
-    );
 
   function listView(W: number, h: number): string[] {
-    const docs = shown();
+    const docs = view.list;
     const L = clamp(Math.floor(W * 0.35), 24, 48);
     const R = Math.max(1, W - L - 3);
     const ch = h - 1; // rows under the pane titles
@@ -398,16 +417,16 @@ export function run(
     const selStatus = docs[st.sel]?.status;
     let selLine = 0,
       selHead = 0;
-    docs.forEach((d, i) => {
-      const head = i === 0 || docs[i - 1].status !== d.status;
-      const open = !folded.has(d.status);
+    docs.forEach(({ doc, group, status }, i) => {
+      const head = i === 0 || docs[i - 1].status !== status;
+      const open = !folded.has(status);
       if (head) {
-        const h = fit(` ${open ? '▾' : '▸'} ${GLYPH[d.status]} ${LABELS[d.status]} (${count[d.status]})`, L);
+        const h = fit(` ${open ? '▾' : '▸'} ${GLYPH[status]} ${LABELS[status]} (${count[status]})`, L);
         // A folded group holding the open doc is highlighted, like a file tree's collapsed parent.
-        left.push(!open && d.status === selStatus ? S.inv(h) : COLOR[d.status](h));
+        left.push(!open && status === selStatus ? S.inv(h) : COLOR[status](h));
         lineDoc.push(undefined);
-        lineHead.push(d.status);
-        if (!open && d.status === selStatus) {
+        lineHead.push(status);
+        if (!open && status === selStatus) {
           selLine = left.length - 1;
           selHead = 0;
         }
@@ -417,9 +436,10 @@ export function run(
         selLine = left.length;
         selHead = head ? 1 : 0;
       }
-      const t = fit(`   ${d.kind === 'plan' ? 'P' : 'S'}  ${d.title}`, L);
+      const indent = group.docs[0] === doc ? '   ' : '     ';
+      const t = fit(`${indent}${doc.kind === 'plan' ? 'P' : 'S'}  ${doc.title}`, L);
       left.push(i !== st.sel ? t : st.focus === 'list' ? S.focus(t) : S.inv(t));
-      lineDoc.push(d);
+      lineDoc.push(doc);
       lineHead.push(undefined);
     });
     if (!docs.length) left.push(S.dim(fit(`   No docs match “${st.query}”`, L)));
@@ -431,8 +451,8 @@ export function run(
     }
     st.top = clamp(st.top, 0, Math.max(0, left.length - ch));
 
-    const doc = docs[st.sel];
-    const party = !st.query && allDone(all) && st.collapsed.has('done'); // nothing open to read: celebrate instead
+    const doc = docs[st.sel]?.doc;
+    const party = celebrates();
     if (party) st.paneX = 0; // no text to select
     const pane = party ? allDonePane(R, h) : docPane(doc, R, h, st.focus === 'doc');
     const filter = st.query ? `  /${st.query}` : '';
@@ -452,6 +472,7 @@ export function run(
   }
 
   const paneTitle = (text: string, w: number, on: boolean) => (on ? S.focus : S.inv)(fit(text, w));
+  const celebrates = () => !st.query && allDone(all) && st.collapsed.has('done');
 
   // A doc in a w×h pane: title bar (kind · status · file + position) over its scrolled body. Uses st.scroll.
   function docPane(doc: Doc | undefined, w: number, h: number, focused: boolean): string[] {
@@ -523,12 +544,12 @@ export function run(
 
   // Board on the left; with the preview open, the board narrows to the columns around the cursor.
   function kanbanView(W: number, h: number): string[] {
-    const all = columns();
-    const peek = st.peek ? all[st.col]?.docs[st.row] : undefined;
+    const { columns } = view;
+    const peek = st.peek ? current() : undefined;
     const BW = peek ? clamp(Math.floor(W * 0.45), MIN_COL, W - 30) : W;
-    const n = peek ? clamp(Math.floor(BW / MIN_COL), 1, all.length) : all.length;
-    const first = clamp(st.col - n + 1, 0, all.length - n);
-    const cols = all.slice(first, first + n);
+    const n = peek ? clamp(Math.floor(BW / MIN_COL), 1, columns.length) : columns.length;
+    const first = clamp(st.col - n + 1, 0, columns.length - n);
+    const cols = columns.slice(first, first + n);
     const cw = Math.floor(BW / n);
     Object.assign(st, { colW: Math.max(1, cw), colFirst: first, boardW: BW });
     const visible = Math.max(1, Math.floor((h - 2) / 3)); // 3 lines per card
@@ -536,25 +557,30 @@ export function run(
       const ci = first + i;
       const more = i === 0 && first > 0 ? '‹ ' : ''; // columns hidden to the left/right while previewing
       const title = fit(
-        ` ${more}${GLYPH[c.status]} ${LABELS[c.status]} (${c.docs.length})${i === n - 1 && first + n < all.length ? ' ›' : ''}`,
+        ` ${more}${GLYPH[c.status]} ${LABELS[c.status]} (${c.groups.length})${i === n - 1 && first + n < columns.length ? ' ›' : ''}`,
         cw - 1,
       );
       const lines = [ci === st.col ? S.focus(title) : COLOR[c.status](title), S.gray('─'.repeat(cw - 1))];
-      if (!c.docs.length && !st.query && allDone(shown()) && c.status !== 'done') {
+      if (!c.groups.length && !st.query && allDone(all) && c.status !== 'done') {
         // the board's empty state when everything shipped
         const msg =
           c.status === 'todo'
             ? ['  🎉 Nothing left to do!', "  Let's work on another", '  Superpowers project 🚀']
             : ['  🦸 All Superpowers', '     shipped!'];
         lines.push(' '.repeat(cw - 1), ...msg.map((m) => S.bold(fit(m, cw - 1))));
-      } else if (!c.docs.length) lines.push(S.dim(fit('   (empty)', cw - 1)));
+      } else if (!c.groups.length) lines.push(S.dim(fit('   (empty)', cw - 1)));
       const sel = ci === st.col ? st.row : -1;
       const start = Math.max(0, sel - visible + 1);
-      c.docs.slice(start, start + visible).forEach((d, k) => {
+      c.groups.slice(start, start + visible).forEach((group, k) => {
         const on = start + k === sel;
+        const d = group.docs[0];
         const p = progress(d.body);
         const t = fit(` ${d.kind === 'plan' ? 'P' : 'S'}  ${d.title}`, cw - 1);
-        const m = fit(`    ${p.total ? `${p.done}/${p.total} · ` : ''}${d.name.replace(/\.md$/, '')}`, cw - 1);
+        const meta =
+          group.docs.length > 1
+            ? kinds(group.docs)
+            : `${p.total ? `${p.done}/${p.total} · ` : ''}${d.name.replace(/\.md$/, '')}`;
+        const m = fit(`    ${meta}`, cw - 1);
         for (const y of [lines.length + 2, lines.length + 3])
           st.hits.push({ y, x0: i * cw + 1, x1: (i + 1) * cw, doc: d });
         lines.push(on ? S.focus(t) : S.bold(t), on ? S.focus(m) : S.dim(m), ' '.repeat(cw - 1));
@@ -667,6 +693,11 @@ export function run(
         W,
       );
     const d = current();
+    const group = currentGroup();
+    const switchHint: [string, string][] =
+      group && group.docs.length > 1 && (st.mode === 'list' ? !celebrates() : st.peek)
+        ? [['[/]', kinds(group.docs)]]
+        : [];
     const common: [string, string][] = [
       ...(d ? mainHint(d) : []),
       ['a', 'actions'],
@@ -679,6 +710,7 @@ export function run(
     if (st.mode === 'kanban' && st.peek)
       return hints(
         [
+          ...switchHint,
           ['↑↓', 'next card'],
           ['PgUp/PgDn', 'scroll'],
           ['m', st.raw ? 'preview' : 'raw'],
@@ -692,10 +724,17 @@ export function run(
       return hints([['←→↑↓', 'move'], ['enter', 'preview'], ['o', 'open in list'], ...common], W);
     if (st.focus === 'doc')
       return hints(
-        [['↑↓', 'scroll'], ['m', st.raw ? 'preview' : 'raw'], ['PgUp/PgDn', 'page'], ['←', 'list'], ...common],
+        [
+          ...switchHint,
+          ['↑↓', 'scroll'],
+          ['m', st.raw ? 'preview' : 'raw'],
+          ['PgUp/PgDn', 'page'],
+          ['←', 'list'],
+          ...common,
+        ],
         W,
       );
-    return hints([['↑↓', 'select'], ['→', 'read'], ['c/C', 'fold'], ['2', 'kanban'], ...common], W);
+    return hints([...switchHint, ['↑↓', 'select'], ['→', 'read'], ['c/C', 'fold'], ['2', 'kanban'], ...common], W);
   }
 
   function render(): void {
@@ -721,34 +760,34 @@ export function run(
 
   // Kanban cursor <-> list selection, so switching modes keeps the same doc focused.
   function toKanban(): void {
-    const d = shown()[st.sel];
-    const cols = columns();
-    st.col = d ? cols.findIndex((c) => c.status === d.status) : 0;
-    st.row = d ? cols[st.col].docs.indexOf(d) : 0;
+    const entry = view.list[st.sel];
+    st.col = entry ? view.columns.findIndex((c) => c.status === entry.status) : 0;
+    st.row = entry ? view.columns[st.col].groups.indexOf(entry.group) : 0;
+    st.member = entry?.doc.path ?? '';
     st.mode = 'kanban';
   }
   function toList(): void {
-    const d = columns()[st.col]?.docs[st.row];
+    const d = current();
     if (d) {
-      st.sel = shown().indexOf(d);
+      st.sel = listIndex(d);
       st.scroll = 0;
       st.follow = true;
-      st.collapsed.delete(d.status);
+      st.collapsed.delete(view.list[st.sel].status);
     } // reveal its group
     st.mode = 'list';
   }
   // Jump to a doc in list view, wherever it is: clears a filter that hides it and unfolds its group.
   function openDoc(d: Doc): void {
-    if (!shown().includes(d)) setQuery('');
-    st.collapsed.delete(d.status);
+    if (listIndex(d) < 0) setQuery('');
     st.mode = 'list';
     st.peek = false;
-    select(shown().indexOf(d));
+    select(listIndex(d));
+    st.collapsed.delete(view.list[st.sel].status);
     st.focus = 'doc';
   }
 
   function select(i: number): void {
-    const n = clamp(i, 0, shown().length - 1);
+    const n = clamp(i, 0, view.list.length - 1);
     if (n !== st.sel) st.scroll = 0;
     st.sel = Math.max(0, n);
     st.follow = true;
@@ -757,40 +796,65 @@ export function run(
     if (!st.collapsed.delete(s)) st.collapsed.add(s);
     st.follow = true;
   }
-  function clampKanban(): void {
-    st.col = clamp(st.col, 0, columns().length - 1); // the No Status column can disappear under a filter
-    st.row = clamp(st.row, 0, Math.max(0, columns()[st.col].docs.length - 1));
+  function moveCard(col: number, row: number): void {
+    const prev = card();
+    st.col = clamp(col, 0, view.columns.length - 1);
+    st.row = clamp(row, 0, Math.max(0, view.columns[st.col].groups.length - 1));
+    if (card() !== prev) {
+      st.member = '';
+      st.scroll = 0;
+    }
+  }
+  function switchDoc(step: 1 | -1): boolean {
+    if (st.mode === 'kanban' ? !st.peek : celebrates()) return false;
+    const docs = currentGroup()?.docs;
+    if (!docs || docs.length < 2) return false;
+    const index = docs.indexOf(current()!);
+    const next = docs[(index + docs.length + step) % docs.length];
+    if (st.mode === 'list') select(listIndex(next));
+    else st.member = next.path;
+    st.scroll = 0;
+    return true;
   }
   function setQuery(q: string): void {
     if (q === st.query) return;
     const cur = current();
     st.query = q;
-    st.sel = Math.max(0, shown().indexOf(cur!)); // keep the doc selected if it still matches
+    view = groupViews();
+    const index = listIndex(cur);
+    st.sel = Math.max(0, index);
     st.scroll = 0;
     st.top = 0;
     st.follow = true;
     if (st.mode === 'kanban') {
-      const cols = columns();
-      const ci = cols.findIndex((c) => c.docs.includes(cur!));
-      if (ci >= 0) {
-        st.col = ci;
-        st.row = cols[ci].docs.indexOf(cur!);
+      if (index >= 0) toKanban();
+      else {
+        st.member = '';
+        moveCard(st.col, st.row);
       }
-      clampKanban();
     }
   }
 
   function reload(): boolean {
     const cur = current()?.path;
+    const previous = currentGroup();
     all = loadDocs(root);
     if (!all.length) {
       quit('All docs disappeared from ' + root);
       return false;
     }
-    st.sel = Math.max(
-      0,
-      shown().findIndex((d) => d.path === cur),
-    );
+    view = groupViews();
+    let index = view.list.findIndex(({ doc }) => doc.path === cur);
+    if (index < 0 && previous) {
+      const paths = new Set(previous.docs.map((d) => d.path));
+      const remaining = view.list.find(({ doc }) => paths.has(doc.path))?.group;
+      index = listIndex(remaining?.docs[0]);
+    }
+    st.sel = Math.max(0, index);
+    if (view.list[st.sel]?.doc.path !== cur) {
+      st.scroll = 0;
+      st.drag = null;
+    }
     st.follow = true;
     if (st.mode === 'kanban') toKanban(); // the cursor follows the card if its status column changed
     return true;
@@ -840,7 +904,7 @@ export function run(
       if (ev.mouse === 'click') {
         if (ev.x > st.leftW) st.focus = 'doc';
         else if (hit) {
-          select(shown().indexOf(hit));
+          select(listIndex(hit));
           st.focus = 'list';
         } else if (head) toggleGroup(head);
         else return;
@@ -848,18 +912,17 @@ export function run(
         st.top += step; // left panel scrolls the list only
       else st.scroll += step; // right panel scrolls the doc only
     } else {
-      const cols = columns();
       if (ev.mouse === 'click') {
         if (!hit) return;
-        st.col = cols.findIndex((c) => c.status === hit.status);
-        st.row = cols[st.col].docs.indexOf(hit);
+        const group = view.list[listIndex(hit)].group;
+        const col = view.columns.findIndex((c) => c.status === group.status);
+        moveCard(col, view.columns[col].groups.indexOf(group));
         st.peek = true; // clicking a card opens it beside the board
         st.scroll = 0;
       } else if (st.peek && ev.x > st.boardW)
         st.scroll += step; // wheel over the preview scrolls it
       else {
-        st.col = clamp(st.colFirst + Math.floor((ev.x - 1) / st.colW), 0, cols.length - 1);
-        st.row = clamp(st.row + Math.sign(step), 0, Math.max(0, cols[st.col].docs.length - 1));
+        moveCard(st.colFirst + Math.floor((ev.x - 1) / st.colW), st.row + Math.sign(step));
         st.scroll = 0;
       }
     }
@@ -960,17 +1023,19 @@ export function run(
       if (items()[0]?.key !== 'x') return;
       return runAction(0);
     } // the doc's main action, without the menu
-    else if (k === '1' || k === '2' || k === 'tab' || k === 'v') {
+    else if (k === '[' || k === ']') {
+      if (!switchDoc(k === '[' ? -1 : 1)) return;
+    } else if (k === '1' || k === '2' || k === 'tab' || k === 'v') {
       const want = k === '1' ? 'list' : k === '2' ? 'kanban' : st.mode === 'list' ? 'kanban' : 'list';
       if (want === st.mode) return;
       want === 'list' ? toList() : toKanban();
     } else if (st.mode === 'list') {
       const doc = st.focus === 'doc';
       if (k === 'left' || k === 'h') st.focus = 'list';
-      else if ((k === 'right' || k === 'l' || k === 'return') && shown().length) st.focus = 'doc';
-      else if (k === 'up' || k === 'k') doc ? st.scroll-- : select(stepVisible(shown(), st.sel, -1, hidden()));
-      else if (k === 'down' || k === 'j') doc ? st.scroll++ : select(stepVisible(shown(), st.sel, 1, hidden()));
-      else if (k === 'c' && shown().length) toggleGroup(shown()[st.sel].status);
+      else if ((k === 'right' || k === 'l' || k === 'return') && view.list.length) st.focus = 'doc';
+      else if (k === 'up' || k === 'k') doc ? st.scroll-- : select(stepVisible(view.list, st.sel, -1, hidden()));
+      else if (k === 'down' || k === 'j') doc ? st.scroll++ : select(stepVisible(view.list, st.sel, 1, hidden()));
+      else if (k === 'c' && view.list.length) toggleGroup(view.list[st.sel].status);
       else if (k === 'C') st.collapsed = st.collapsed.size ? new Set() : new Set(ORDER);
       else if (k === 'pageup' || k === 'b') st.scroll -= st.page;
       else if (k === 'pagedown' || k === 'space') st.scroll += st.page;
@@ -978,15 +1043,14 @@ export function run(
       else if (k === 'end' || k === 'G') st.scroll = Infinity;
       else return;
     } else {
-      const card = columns()[st.col]?.docs[st.row];
-      if (k === 'left' || k === 'h') st.col = Math.max(0, st.col - 1);
-      else if (k === 'right' || k === 'l') st.col = Math.min(columns().length - 1, st.col + 1);
-      else if (k === 'up' || k === 'k') st.row--;
-      else if (k === 'down' || k === 'j') st.row++;
-      else if ((k === 'return' || k === 'space') && card) {
+      if (k === 'left' || k === 'h') moveCard(st.col - 1, st.row);
+      else if (k === 'right' || k === 'l') moveCard(st.col + 1, st.row);
+      else if (k === 'up' || k === 'k') moveCard(st.col, st.row - 1);
+      else if (k === 'down' || k === 'j') moveCard(st.col, st.row + 1);
+      else if ((k === 'return' || k === 'space') && card()) {
         st.peek = !st.peek;
         st.scroll = 0;
-      } else if (k === 'o' && card) {
+      } else if (k === 'o' && card()) {
         toList();
         st.focus = 'doc';
       } else if (st.peek && (k === 'pageup' || k === 'b')) st.scroll -= st.page;
@@ -994,10 +1058,6 @@ export function run(
       else if (st.peek && (k === 'home' || k === 'g')) st.scroll = 0;
       else if (st.peek && (k === 'end' || k === 'G')) st.scroll = Infinity;
       else return;
-      if (st.mode === 'kanban') {
-        clampKanban();
-        if (columns()[st.col]?.docs[st.row] !== card) st.scroll = 0; // preview follows the cursor from the top
-      }
     }
     render();
   }
