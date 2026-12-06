@@ -1,6 +1,6 @@
 # Mermaid Web Preview Implementation Plan
 
-> **Status: IN PROGRESS.** Task 1 is implemented and verified in the worktree. Pending merge to main.
+> **Status: IMPLEMENTED.** `526bec1`
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to execute this single task inline. Track the checkboxes in claude-mem `work_state` and keep the plan and spec status tags current under `AGENTS.md`.
 

@@ -1,6 +1,6 @@
 # Mermaid Diagrams in the Web Preview
 
-> **Status: IN PROGRESS.** Task 1 is implemented and verified in the worktree. Pending merge to main.
+> **Status: IMPLEMENTED.** `526bec1`
 
 ## Goal
 
