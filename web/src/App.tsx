@@ -420,7 +420,12 @@ function useListSelection(groups: DocGroup[], matches: DocGroup[], query: string
   }, []);
   if (selection.groups !== groups || selection.query !== query) {
     const sameFilter = query !== '' && query === selection.query;
-    const retained = sameFilter ? refreshedPath(groups, selection.groups, selection.displayed, matches) : '';
+    let retained = sameFilter ? refreshedPath(groups, selection.groups, selection.displayed, matches) : '';
+    if (retained && !findGroup(matches, retained)) {
+      const previous = findGroup(selection.groups, selection.displayed);
+      // A singleton already outside the filter can be the surviving member of a linked preview.
+      if (previous?.docs.length === 1 && filterDocs(previous.docs, query).length) retained = '';
+    }
     // A filtered preview can be temporary. Keep the unfiltered selection unless it was also the displayed doc.
     const retainedSelection = selection.displayed === selection.selected ? retained : '';
     const selected =
