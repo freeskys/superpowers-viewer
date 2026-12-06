@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   executePrompt,
+  groupDocs,
   linkSpecs,
   primaryAction,
   loadDocs,
@@ -137,6 +138,39 @@ test('linkSpecs: a spec with no status of its own takes it from the plans linked
   assert.deepEqual(by['e-design.md'], ['unknown', undefined]);
   assert.deepEqual(by['f-design.md'], ['in-progress', 'a.md,b.md']);
   assert.equal(linkSpecs([doc('spec', 's.md', '# S'), doc('plan', 'p.md', '[s](s.md)')])[0].status, 'todo'); // a linked plan with no progress yet
+});
+
+test('groupDocs joins linked documents and filters by any member without hiding group members', () => {
+  const doc = (kind: 'plan' | 'spec', name: string, status: Status, plans?: string[], body = '') => ({
+    kind,
+    name,
+    path: `${kind === 'plan' ? 'plans' : 'specs'}/${name}`,
+    title: name,
+    status,
+    body,
+    plans,
+  });
+  const spec = doc('spec', '2026-01-01-a-design.md', 'done', ['2026-01-01-a.md', '2026-01-02-b.md']);
+  const plan = doc('plan', '2026-01-01-a.md', 'in-progress');
+  const todoPlan = doc('plan', '2026-01-02-b.md', 'todo');
+  const sharedSpec = doc('spec', '2026-01-03-c-design.md', 'done', ['2026-01-02-b.md']);
+  const unrelated = doc('plan', '2026-01-04-other.md', 'done');
+  const docs = [spec, plan, todoPlan, sharedSpec, unrelated];
+
+  const groups = groupDocs([spec, plan, todoPlan], '2026-01-01-a.md');
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].status, 'in-progress');
+  assert.deepEqual(groups[0].docs, [spec, todoPlan, plan]);
+  assert.deepEqual(groupDocs(docs, '2026-01-01-a.md')[0].docs, [sharedSpec, spec, todoPlan, plan]);
+  assert.equal(groupDocs(docs, 'other')[0].docs[0], unrelated);
+  assert.equal(groupDocs(docs, 'missing').length, 0);
+  assert.deepEqual(
+    groupDocs(docs, '').map((g) => g.docs.map((d) => d.name)),
+    [
+      ['2026-01-03-c-design.md', '2026-01-01-a-design.md', '2026-01-02-b.md', '2026-01-01-a.md'],
+      ['2026-01-04-other.md'],
+    ],
+  );
 });
 
 test('primaryAction: execute a plan; a spec opens its plan, else creates one, unless it is already done', () => {

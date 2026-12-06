@@ -166,3 +166,52 @@ export function filterDocs<T extends Pick<Doc, 'title' | 'name'>>(docs: T[], que
   const q = query.toLowerCase();
   return q ? docs.filter((d) => `${d.title} ${d.name}`.toLowerCase().includes(q)) : docs;
 }
+
+export interface DocGroup {
+  id: string;
+  status: Status;
+  docs: Doc[];
+}
+
+export function groupDocs(docs: Doc[], query: string): DocGroup[] {
+  const unique = [...new Map(docs.map((doc) => [doc.path, doc])).values()];
+  const plans = new Map(unique.filter((doc) => doc.kind === 'plan').map((doc) => [doc.name, doc]));
+  const parents = new Map(unique.map((doc) => [doc.path, doc.path]));
+  const root = (id: string): string => {
+    const parent = parents.get(id)!;
+    if (parent === id) return id;
+    const r = root(parent);
+    parents.set(id, r);
+    return r;
+  };
+  for (const spec of unique) {
+    if (spec.kind !== 'spec') continue;
+    for (const name of spec.plans ?? []) {
+      const plan = plans.get(name);
+      if (plan) parents.set(root(spec.path), root(plan.path));
+    }
+  }
+
+  const groups = new Map<string, Doc[]>();
+  for (const doc of unique) {
+    const key = root(doc.path);
+    groups.set(key, [...(groups.get(key) ?? []), doc]);
+  }
+  const q = query.toLowerCase();
+  return [...groups.values()]
+    .map((members) => {
+      const grouped = members.sort(
+        (a, b) => Number(b.kind === 'spec') - Number(a.kind === 'spec') || b.name.localeCompare(a.name),
+      );
+      const linkedPlans = grouped.filter((doc) => doc.kind === 'plan');
+      const status = linkedPlans.length
+        ? linkedPlans.reduce(
+            (best, doc) => (ORDER.indexOf(doc.status) < ORDER.indexOf(best) ? doc.status : best),
+            'done' as Status,
+          )
+        : grouped[0].status;
+      return { id: grouped[0].path, status, docs: grouped };
+    })
+    .filter((group) => !q || group.docs.some((doc) => `${doc.title} ${doc.name}`.toLowerCase().includes(q)))
+    .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || b.docs[0].name.localeCompare(a.docs[0].name));
+}
