@@ -46,6 +46,7 @@ import {
   ALL_DONE,
   DEFAULT_COLLAPSED,
   executePrompt,
+  groupDocs,
   primaryAction,
   filterDocs,
   readPrompt,
@@ -55,6 +56,7 @@ import {
   progress,
   stepVisible,
   type Doc,
+  type DocGroup,
   type Status,
 } from '../../src/status';
 import { MermaidDiagram } from '@/components/MermaidDiagram';
@@ -387,6 +389,66 @@ function Toast({ toast, close }: { toast: { message: string; text?: string } | n
 
 const isTyping = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
 
+function findGroup(groups: DocGroup[], path: string | undefined) {
+  return path ? groups.find((group) => group.docs.some((doc) => doc.path === path)) : undefined;
+}
+
+function useDocumentPath(groups: DocGroup[], initialPath = '', selectFirst = false) {
+  const [path, setPath] = useState(initialPath);
+  const [previousGroups, setPreviousGroups] = useState(groups);
+  if (previousGroups !== groups) {
+    setPreviousGroups(groups);
+    if (!findGroup(groups, path)) {
+      const previous = findGroup(previousGroups, path);
+      let next = selectFirst ? (groups[0]?.docs[0].path ?? '') : '';
+      if (previous) {
+        const oldPaths = new Set(previous.docs.map((doc) => doc.path));
+        const remaining =
+          findGroup(groups, previous.id) ?? groups.find((g) => g.docs.some((d) => oldPaths.has(d.path)));
+        next = remaining?.docs[0].path ?? next;
+      }
+      setPath(next);
+    }
+  }
+  return [path, setPath] as const;
+}
+
+function usePreviewScroll(path: string | undefined) {
+  const scroll = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    scroll.current?.querySelector('[data-slot="scroll-area-viewport"]')?.scrollTo(0, 0);
+  }, [path]);
+  return scroll;
+}
+
+function LinkedDocuments({ group, selected, select }: { group: DocGroup; selected?: Doc; select: (doc: Doc) => void }) {
+  if (group.docs.length < 2) return null;
+  const specs = group.docs.filter((doc) => doc.kind === 'spec').length;
+  return (
+    <div role="group" aria-label="Linked documents" className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto p-1">
+      {group.docs.map((doc) => (
+        <Button
+          key={doc.path}
+          type="button"
+          variant={doc === selected ? 'secondary' : 'outline'}
+          size="sm"
+          aria-pressed={selected ? doc === selected : undefined}
+          title={doc.name}
+          className="h-auto min-h-7 max-w-full justify-start py-1 text-left text-xs whitespace-normal"
+          onClick={(e) => {
+            e.stopPropagation();
+            select(doc);
+          }}
+        >
+          {doc.kind === 'spec' ? 'Spec' : 'Plan'}
+          {(doc.kind === 'spec' ? specs : group.docs.length - specs) > 1 && <> · {doc.title}</>}
+          {!selected && doc.status !== group.status && <StatusBadge doc={doc} />}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 export function App() {
   const [docs, setDocs] = useState<Doc[]>([]);
   const [root, setRoot] = useState('');
@@ -394,7 +456,6 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [view, setView] = useState<View>(() => (localStorage.getItem('spview-view') as View) || 'kanban');
-  const [selected, setSelected] = useState(hashPath);
   const [collapsed, setCollapsed] = useState(savedCollapsed);
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
   const search = useRef<HTMLInputElement>(null);
@@ -449,16 +510,44 @@ export function App() {
     localStorage.setItem('spview-theme', dark ? 'dark' : 'light');
   }, [dark]);
 
-  const shown = useMemo(() => filterDocs(docs, query), [docs, query]);
-  const current = shown.find((d) => d.path === selected) ?? shown[0];
+  const groups = useMemo(() => groupDocs(docs, ''), [docs]);
+  const shown = useMemo(
+    () => (query ? groups.filter((g) => filterDocs(g.docs, query).length) : groups),
+    [groups, query],
+  );
+  const shownDocs = useMemo(
+    () => shown.flatMap((group) => group.docs.map((doc) => ({ doc, status: group.status }))),
+    [shown],
+  );
+  const [selected, setSelected] = useDocumentPath(groups, hashPath(), true);
+  const current = shownDocs.find(({ doc }) => doc.path === selected)?.doc ?? shownDocs[0]?.doc;
+  const currentGroup = findGroup(shown, current?.path);
 
-  const select = useCallback((d: Doc | undefined) => {
-    if (!d) return;
-    setSelected(d.path);
-    history.replaceState(null, '', `#${encodeURIComponent(d.path)}`);
-    // Opening a doc from a link or the kanban reveals its group, like a file tree revealing the active file.
-    setCollapsed((c) => (c.has(d.status) ? new Set([...c].filter((s) => s !== d.status)) : c));
-  }, []);
+  const selectPath = useCallback(
+    (path: string) => {
+      setSelected(path);
+      history.replaceState(null, '', `#${encodeURIComponent(path)}`);
+    },
+    [setSelected],
+  );
+  const select = useCallback(
+    (d: Doc) => {
+      selectPath(d.path);
+      // Opening a doc from a link or the kanban reveals its group, like a file tree revealing the active file.
+      const status = findGroup(groups, d.path)?.status ?? d.status;
+      setCollapsed((c) => (c.has(status) ? new Set([...c].filter((s) => s !== status)) : c));
+    },
+    [groups, selectPath],
+  );
+  useEffect(() => {
+    const linked = hashPath();
+    if (linked && linked !== selected)
+      history.replaceState(
+        null,
+        '',
+        selected ? `#${encodeURIComponent(selected)}` : location.pathname + location.search,
+      );
+  }, [selected]);
 
   useEffect(() => {
     localStorage.setItem('spview-collapsed', JSON.stringify([...collapsed]));
@@ -508,13 +597,10 @@ export function App() {
       }
       return;
     }
-    const i = current ? shown.indexOf(current) : -1;
+    const i = shownDocs.findIndex(({ doc }) => doc === current);
     // j/k step over collapsed groups without expanding them (select() would expand).
     const move = (n: number) => {
-      if (n !== i) {
-        setSelected(shown[n].path);
-        history.replaceState(null, '', `#${encodeURIComponent(shown[n].path)}`);
-      }
+      if (n !== i) selectPath(shownDocs[n].doc.path);
     };
     if (e.key === '/') {
       e.preventDefault();
@@ -525,11 +611,11 @@ export function App() {
     else if (e.key === '2') setView('kanban');
     else if (view === 'list' && (e.key === 'j' || e.key === 'ArrowDown')) {
       e.preventDefault();
-      move(stepVisible(shown, i, 1, hidden));
+      move(stepVisible(shownDocs, i, 1, hidden));
     } else if (view === 'list' && (e.key === 'k' || e.key === 'ArrowUp')) {
       e.preventDefault();
-      move(stepVisible(shown, i, -1, hidden));
-    } else if (view === 'list' && e.key === 'c' && current) toggleGroup(current.status);
+      move(stepVisible(shownDocs, i, -1, hidden));
+    } else if (view === 'list' && e.key === 'c' && currentGroup) toggleGroup(currentGroup.status);
     else if (view === 'list' && e.key === 'C') toggleAll();
     else if (view === 'list' && e.key === 'a' && current) {
       e.preventDefault();
@@ -631,6 +717,7 @@ export function App() {
             <ListView
               shown={shown}
               current={current}
+              currentGroup={currentGroup}
               party={!query && allDone(docs) && collapsed.has('done')}
               query={query}
               select={select}
@@ -642,6 +729,7 @@ export function App() {
             />
           ) : (
             <KanbanView
+              groups={groups}
               shown={shown}
               openFull={(d) => {
                 select(d);
@@ -760,6 +848,7 @@ function Progress({ body }: { body: string }) {
 function ListView({
   shown,
   current,
+  currentGroup,
   party,
   query,
   select,
@@ -769,8 +858,9 @@ function ListView({
   toggleAll,
   actions,
 }: {
-  shown: Doc[];
+  shown: DocGroup[];
   current?: Doc;
+  currentGroup?: DocGroup;
   party: boolean;
   query: string;
   select: (d: Doc) => void;
@@ -783,6 +873,7 @@ function ListView({
   const groups = ORDER.filter((s) => shown.some((d) => d.status === s));
   const allCollapsed = groups.length > 0 && groups.every((s) => hidden.has(s));
   const active = useRef<HTMLButtonElement>(null);
+  const previewScroll = usePreviewScroll(current?.path);
   // Braces matter: Chrome's scrollIntoView returns a Promise, and an effect must not return one
   // (React would call it as the cleanup on the next selection and crash the app).
   useEffect(() => {
@@ -795,7 +886,9 @@ function ListView({
       <div className="flex min-h-0 flex-col border-r">
         <div className="flex items-center gap-1 border-b px-3 py-1.5">
           <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Docs</span>
-          <span className="text-xs text-muted-foreground tabular-nums">{shown.length}</span>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {shown.reduce((count, group) => count + group.docs.length, 0)}
+          </span>
           <div className="ml-auto">
             <IconButton label={allCollapsed ? 'Expand all (C)' : 'Collapse all (C)'} onClick={toggleAll}>
               {allCollapsed ? <ChevronsUpDown className="size-4" /> : <ChevronsDownUp className="size-4" />}
@@ -811,7 +904,7 @@ function ListView({
               const group = shown.filter((d) => d.status === status);
               if (!group.length) return null;
               const open = !hidden.has(status);
-              const holdsCurrent = !open && current?.status === status; // the open doc lives in this collapsed group
+              const holdsCurrent = !open && currentGroup?.status === status;
               return (
                 <section key={status} className="mb-1">
                   <h2>
@@ -831,25 +924,44 @@ function ListView({
                     </button>
                   </h2>
                   {open &&
-                    group.map((d) => {
-                      const on = d === current;
+                    group.map((linked) => {
+                      const multiple = linked.docs.length > 1;
                       return (
-                        <button
-                          key={d.path}
-                          ref={on ? active : undefined}
-                          onClick={() => select(d)}
-                          aria-current={on ? 'page' : undefined}
-                          className={cn(
-                            'flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent',
-                            on && 'bg-accent',
-                          )}
+                        <div
+                          key={linked.id}
+                          role={multiple ? 'group' : undefined}
+                          aria-label={multiple ? linked.docs[0].title : undefined}
+                          className={cn(multiple && 'mb-1 rounded-md border')}
                         >
-                          <span className="flex items-center gap-2">
-                            <KindBadge kind={d.kind} />
-                            <span className="truncate text-sm font-medium">{d.title}</span>
-                          </span>
-                          <span className="truncate pl-0.5 font-mono text-[11px] text-muted-foreground">{d.name}</span>
-                        </button>
+                          {linked.docs.map((d, i) => {
+                            const on = d === current;
+                            return (
+                              <button
+                                key={d.path}
+                                ref={on ? active : undefined}
+                                type="button"
+                                onClick={() => select(d)}
+                                aria-current={on ? 'page' : undefined}
+                                className={cn(
+                                  'flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent',
+                                  i > 0 && 'pl-4',
+                                  on && 'bg-accent',
+                                )}
+                              >
+                                <span className="flex w-full items-center gap-2">
+                                  <KindBadge kind={d.kind} />
+                                  <span className="truncate text-sm font-medium" title={d.title}>
+                                    {d.title}
+                                  </span>
+                                  {d.status !== status && <StatusBadge doc={d} />}
+                                </span>
+                                <span className="max-w-full truncate pl-0.5 font-mono text-[11px] text-muted-foreground">
+                                  {d.name}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       );
                     })}
                 </section>
@@ -859,18 +971,21 @@ function ListView({
         </ScrollArea>
       </div>
 
-      <ScrollArea className="h-full">
+      <ScrollArea ref={previewScroll} className="h-full">
         {party ? (
           <AllDone onShow={() => toggleGroup('done')} />
         ) : current ? (
           <article className="mx-auto max-w-3xl px-8 py-6">
-            <div className="mb-6 flex flex-wrap items-center gap-2 border-b pb-4">
-              <KindBadge kind={current.kind} />
-              <StatusBadge doc={current} />
-              <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={current.path}>
-                {current.path}
-              </span>
-              {actions}
+            <div className="mb-6 flex flex-col gap-2 border-b pb-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <KindBadge kind={current.kind} />
+                <StatusBadge doc={current} />
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={current.path}>
+                  {current.path}
+                </span>
+                {actions}
+              </div>
+              {currentGroup && <LinkedDocuments group={currentGroup} selected={current} select={select} />}
             </div>
             <DocBody doc={current} openLink={openLink} />
           </article>
@@ -885,25 +1000,30 @@ function ListView({
 // Cards open in a side panel (GitHub Projects / Linear peek): the board stays in view,
 // ↑↓ or j/k step through the column, "Open in list" leaves the board, Esc closes.
 function KanbanView({
+  groups,
   shown,
   openFull,
   openLink,
   ctx,
 }: {
-  shown: Doc[];
+  groups: DocGroup[];
+  shown: DocGroup[];
   openFull: (d: Doc) => void;
   openLink: (href: string) => boolean;
   ctx: Ctx;
 }) {
-  const [peekPath, setPeekPath] = useState<string>();
+  const [peekPath, setPeekPath] = useDocumentPath(groups);
   const [menuOpen, setMenuOpen] = useState(false);
   const columns = KANBAN.filter((s) => s !== 'unknown' || shown.some((d) => d.status === s));
-  const peek = shown.find((d) => d.path === peekPath);
-  const column = useMemo(() => (peek ? shown.filter((d) => d.status === peek.status) : []), [shown, peek]);
-  const at = peek ? column.indexOf(peek) : -1;
+  const peekGroup = findGroup(groups, peekPath);
+  const peek = peekGroup?.docs.find((doc) => doc.path === peekPath);
+  const column = shown.filter((group) => group.status === peekGroup?.status);
+  const at = column.findIndex((group) => group.id === peekGroup?.id);
+  const previewScroll = usePreviewScroll(peek?.path);
+  const returnFocus = useRef<HTMLElement | null>(null);
   const step = (delta: number) => {
     const next = column[at + delta];
-    if (next) setPeekPath(next.path);
+    if (at >= 0 && next) setPeekPath(next.docs[0].path);
   };
 
   // Attached only while the panel is open; useEffectEvent sees the current card without re-subscribing.
@@ -968,38 +1088,47 @@ function KanbanView({
                         Empty
                       </p>
                     ))}
-                  {cards.map((d) => (
-                    <Card
-                      key={d.path}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`Preview ${d.title}`}
-                      onClick={() => setPeekPath(d.path)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setPeekPath(d.path);
-                        }
-                      }}
-                      className={cn(
-                        'cursor-pointer gap-2 py-3 transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                        d === peek && 'ring-2 ring-primary',
-                      )}
-                    >
-                      <CardHeader className="flex items-start gap-1 px-3">
-                        <CardTitle className="flex-1 text-sm leading-snug">{d.title}</CardTitle>
-                        <DocActions doc={d} ctx={ctx} compact />
-                      </CardHeader>
-                      <CardContent className="flex flex-col gap-2 px-3">
-                        <div className="flex items-center gap-2">
-                          <KindBadge kind={d.kind} />
-                          <span className="truncate font-mono text-[11px] text-muted-foreground">{d.name}</span>
-                        </div>
-                        <Progress body={d.body} />
-                        <CopyExecutePrompt doc={d} ctx={ctx} />
-                      </CardContent>
-                    </Card>
-                  ))}
+                  {cards.map((group) => {
+                    const d = group.docs[0];
+                    const standalone = group.docs.length === 1;
+                    return (
+                      <Card
+                        key={group.id}
+                        onClick={() => setPeekPath(d.path)}
+                        className={cn(
+                          'cursor-pointer gap-2 py-3 transition-shadow hover:shadow-md',
+                          group.id === peekGroup?.id && 'ring-2 ring-primary',
+                        )}
+                      >
+                        <CardHeader className="flex items-start gap-1 px-3">
+                          <CardTitle className="flex-1 text-sm leading-snug">
+                            <button
+                              type="button"
+                              aria-label={`Preview ${d.title}`}
+                              className="w-full cursor-pointer rounded text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                            >
+                              {d.title}
+                            </button>
+                          </CardTitle>
+                          {standalone && <DocActions doc={d} ctx={ctx} compact />}
+                        </CardHeader>
+                        <CardContent className="flex flex-col gap-2 px-3">
+                          {standalone ? (
+                            <>
+                              <div className="flex items-center gap-2">
+                                <KindBadge kind={d.kind} />
+                                <span className="truncate font-mono text-[11px] text-muted-foreground">{d.name}</span>
+                              </div>
+                              <Progress body={d.body} />
+                              <CopyExecutePrompt doc={d} ctx={ctx} />
+                            </>
+                          ) : (
+                            <LinkedDocuments group={group} select={(doc) => setPeekPath(doc.path)} />
+                          )}
+                        </CardContent>
+                      </Card>
+                    );
+                  })}
                 </div>
               </ScrollArea>
             </section>
@@ -1011,7 +1140,7 @@ function KanbanView({
         open={!!peek}
         onOpenChange={(open) => {
           if (open) return;
-          setPeekPath(undefined);
+          setPeekPath('');
           ctx.dismissToast(); // the toast lives inside the panel, which is about to go
         }}
       >
@@ -1021,10 +1150,17 @@ function KanbanView({
           // Radix focuses the first button, "Previous card", whose tooltip opens on focus. Focus the panel instead.
           onOpenAutoFocus={(e) => {
             e.preventDefault();
+            returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
             (e.currentTarget as HTMLElement).focus();
           }}
+          onCloseAutoFocus={(e) => {
+            if (returnFocus.current?.isConnected) {
+              e.preventDefault();
+              returnFocus.current.focus();
+            }
+          }}
         >
-          {peek && (
+          {peek && peekGroup && (
             <>
               <SheetHeader className="gap-3 border-b p-4 pr-12">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1034,6 +1170,7 @@ function KanbanView({
                 </div>
                 <SheetTitle className="text-lg leading-snug">{peek.title}</SheetTitle>
                 <SheetDescription className="font-mono text-xs">{peek.path}</SheetDescription>
+                <LinkedDocuments group={peekGroup} selected={peek} select={(doc) => setPeekPath(doc.path)} />
                 <div className="flex items-center gap-1">
                   <IconButton label="Previous card (k)" onClick={() => step(-1)}>
                     <ChevronUp className="size-4" />
@@ -1041,9 +1178,11 @@ function KanbanView({
                   <IconButton label="Next card (j)" onClick={() => step(1)}>
                     <ChevronDown className="size-4" />
                   </IconButton>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {at + 1} of {column.length} in {LABELS[peek.status]}
-                  </span>
+                  {at >= 0 && (
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {at + 1} of {column.length} in {LABELS[peekGroup.status]}
+                    </span>
+                  )}
                   <div className="ml-auto flex items-center gap-1">
                     <DocActions doc={peek} ctx={ctx} open={menuOpen} onOpenChange={setMenuOpen} />
                     <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => openFull(peek)}>
@@ -1053,7 +1192,7 @@ function KanbanView({
                   </div>
                 </div>
               </SheetHeader>
-              <ScrollArea className="min-h-0 flex-1">
+              <ScrollArea ref={previewScroll} className="min-h-0 flex-1">
                 <div className="px-6 py-5">
                   <DocBody doc={peek} openLink={openLink} />
                 </div>
