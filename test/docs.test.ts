@@ -173,6 +173,31 @@ test('groupDocs joins linked documents and filters by any member without hiding 
   );
 });
 
+test('groupDocs handles a long list of plans linked from one spec', () => {
+  const plans = Array.from({ length: 12_000 }, (_, i) => ({
+    kind: 'plan' as const,
+    name: `2026-01-${String(i).padStart(5, '0')}-plan.md`,
+    path: `plans/${i}`,
+    title: `Plan ${i}`,
+    status: i === 0 ? ('in-progress' as Status) : ('todo' as Status),
+    body: '',
+  }));
+  const spec = {
+    kind: 'spec' as const,
+    name: '2026-01-01-many-design.md',
+    path: 'specs/many.md',
+    title: 'Many plans',
+    status: 'done' as Status,
+    body: '',
+    plans: plans.map((plan) => plan.name),
+  };
+
+  const [group] = groupDocs([spec, ...plans], '');
+  assert.equal(group.status, 'in-progress');
+  assert.equal(group.docs.length, 12_001);
+  assert.equal(group.docs[0], spec);
+});
+
 test('primaryAction: execute a plan; a spec opens its plan, else creates one, unless it is already done', () => {
   type D = { kind: 'plan' | 'spec'; name: string; status: Status; plans?: string[] };
   const old: D = { kind: 'plan', name: '2026-01-01-p.md', status: 'done' };

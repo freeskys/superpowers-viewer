@@ -178,10 +178,13 @@ export function groupDocs(docs: Doc[], query: string): DocGroup[] {
   const plans = new Map(unique.filter((doc) => doc.kind === 'plan').map((doc) => [doc.name, doc]));
   const parents = new Map(unique.map((doc) => [doc.path, doc.path]));
   const root = (id: string): string => {
-    const parent = parents.get(id)!;
-    if (parent === id) return id;
-    const r = root(parent);
-    parents.set(id, r);
+    let r = id;
+    while (parents.get(r) !== r) r = parents.get(r)!;
+    while (parents.get(id) !== id) {
+      const parent = parents.get(id)!;
+      parents.set(id, r);
+      id = parent;
+    }
     return r;
   };
   for (const spec of unique) {
@@ -195,7 +198,9 @@ export function groupDocs(docs: Doc[], query: string): DocGroup[] {
   const groups = new Map<string, Doc[]>();
   for (const doc of unique) {
     const key = root(doc.path);
-    groups.set(key, [...(groups.get(key) ?? []), doc]);
+    const group = groups.get(key);
+    if (group) group.push(doc);
+    else groups.set(key, [doc]);
   }
   const q = query.toLowerCase();
   return [...groups.values()]
