@@ -8,7 +8,7 @@ import { loadDocs } from '../src/docs.js';
 import { run, parseInput, selectedText, wrap, type IO } from '../src/tui.js';
 import { makeRepo } from './fixture.js';
 
-process.setMaxListeners(50); // each run() adds one process 'exit' restore hook
+process.setMaxListeners(60); // each run() adds one process 'exit' restore hook
 
 const K = {
   up: '\x1b[A',
@@ -234,6 +234,24 @@ test('the watcher retains the active spec when its linked plan was the only filt
   assert.match(titles(t.screen()), /Done \(2\).*spec · Done · .*gamma/);
   assert.match(footer(t.screen()), /next card/);
   assert.doesNotMatch(footer(t.screen()), /clear filter/);
+});
+
+test('the watcher preserves the filter when a different group still matches after deletion', async () => {
+  const root = linkedRepo();
+  const plans = path.join(root, 'docs/superpowers/plans');
+  const linked = path.join(plans, '2026-01-01-alpha.md');
+  fs.writeFileSync(linked, '# Needle Alpha\n\nStatus: in progress\n\n**Spec:** 2026-01-03-gamma.md\n');
+  fs.writeFileSync(path.join(plans, '2026-01-02-beta.md'), '# Needle Beta\n\nStatus: todo\n');
+  const t = start(root, 110, 20, false, false);
+  t.press('/', 'Needle', K.enter, K.enter, ']');
+  assert.match(titles(t.screen()), /plan · In Progress · .*alpha/);
+  await new Promise((r) => setTimeout(r, 100)); // macOS FSEvents needs a moment to arm
+  fs.rmSync(linked);
+  await waitForFrame(t, /3 docs/);
+  assert.match(titles(t.screen()), /plan · Todo · .*beta/);
+  assert.match(footer(t.screen()), /clear filter/);
+  t.press('o');
+  assert.match(titles(t.screen()), /Docs 1\/1\s+\/Needle.*plan · Todo · .*beta/);
 });
 
 test('the preview cycles through every spec and plan in a group with a shared plan', () => {

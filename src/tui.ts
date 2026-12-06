@@ -850,10 +850,10 @@ export function run(
       const paths = new Set(previous.docs.map((d) => d.path));
       const firstVisible = () => view.list.find(({ doc }) => paths.has(doc.path))?.group.docs[0];
       let fallback = firstVisible();
-      if (!fallback && previewOpen && st.query) {
+      if (!view.list.length && previewOpen && st.query) {
         const surviving = all.filter((d) => paths.has(d.path));
         if (surviving.length && surviving.length < paths.size) {
-          st.query = ''; // deletion left no surviving member's group visible
+          st.query = ''; // deletion emptied the filter; reveal the surviving group
           view = groupViews();
           fallback = surviving.find((d) => d.path === cur) ?? firstVisible();
         }
