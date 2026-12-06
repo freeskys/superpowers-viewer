@@ -15,7 +15,7 @@
 - **See everything at a glance:** every plan and spec on a kanban board (Todo, In Progress, Done), or in a list with `1`.
 - **Watch your agent work:** cards move live as it ticks checkboxes, updates status lines, and writes new docs.
 - **Take the next step in one key:** copy a ready-made prompt to execute a plan, or to write the plan for a spec.
-- **Read comfortably:** docs render as a clean preview; `m` flips to the raw Markdown.
+- **Read comfortably:** read rendered Markdown in either viewer. The web preview draws static Mermaid diagrams, and the terminal shows their source. Press `m` to see the full Markdown source.
 - **Stay in your flow:** terminal by default, browser with `--web`. No config, no runtime dependencies, and it never changes your files.
 
 ```

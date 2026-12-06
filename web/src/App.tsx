@@ -1,5 +1,6 @@
 import {
   createContext,
+  isValidElement,
   useCallback,
   useContext,
   useEffect,
@@ -7,10 +8,11 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentPropsWithoutRef,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   ChevronDown,
@@ -55,6 +57,7 @@ import {
   type Doc,
   type Status,
 } from '../../src/status';
+import { MermaidDiagram } from '@/components/MermaidDiagram';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -668,6 +671,19 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
   );
 }
 
+function MarkdownPre({ node, children, ...props }: ComponentPropsWithoutRef<'pre'> & ExtraProps) {
+  if (
+    node &&
+    isValidElement<{ className?: string; children?: string }>(children) &&
+    children.type === 'code' &&
+    children.props.className?.split(/\s+/).includes('language-mermaid')
+  ) {
+    const source = children.props.children?.replace(/\n$/, '') ?? '';
+    return <MermaidDiagram key={source} source={source} />;
+  }
+  return <pre {...props}>{children}</pre>;
+}
+
 function DocBody({ doc, openLink }: { doc: Doc; openLink: (href: string) => boolean }) {
   const [raw, setRaw] = useContext(RawMode);
   const toggle = (
@@ -699,6 +715,7 @@ function DocBody({ doc, openLink }: { doc: Doc; openLink: (href: string) => bool
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           components={{
+            pre: MarkdownPre,
             a: ({ href = '', children }) => {
               const external = /^[a-z]+:/i.test(href);
               return (

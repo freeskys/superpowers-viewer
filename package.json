@@ -47,6 +47,7 @@
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-react-hooks": "^7.1.1",
     "lucide-react": "^1.87.0",
+    "mermaid": "^12.4.1",
     "prettier": "^3.10.2",
     "radix-ui": "^1.8.1",
     "react": "^19.3.1",
