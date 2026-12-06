@@ -1,6 +1,6 @@
 # Local Superpowers Docs Viewer — TUI Plan
 
-> **Status: IN PROGRESS.** Implemented and tested locally; not yet published to npm. See the [design](../specs/2026-11-29-local-superpowers-docs-viewer-design.md).
+> **Status: IMPLEMENTED.** `47402f6` ([npm release 0.1.0](https://www.npmjs.com/package/superpowers-viewer/v/0.1.0)). See the [design](../specs/2026-11-29-local-superpowers-docs-viewer-design.md).
 
 The browser-based evaluation (docmd, mdbrowse) is superseded by a terminal UI shipped as an npm package.
 
@@ -30,7 +30,7 @@ The browser-based evaluation (docmd, mdbrowse) is superseded by a terminal UI sh
 - [x] `--web`: loopback server (`src/web.ts`) with a docs API and a React + Tailwind + shadcn/ui app (`web/`), prebuilt into `dist/web`.
 - [x] Coverage gate (`npm run coverage`): at least 80% lines, branches and functions over `src/*.ts`.
 - [x] README with install command and an AI prompt.
-- [ ] Publish `superpowers-viewer` to npm (`npm publish`) and confirm `npm install -g superpowers-viewer` then `spview` works on a clean machine.
+- [x] Publish `superpowers-viewer` to npm and verify `spview` from a fresh global installation in an isolated npm prefix.
 
 ## Verify
 

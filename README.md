@@ -13,6 +13,8 @@
 **superpowers-viewer** (`spview`) is a small tool with one job: help you find your way around your Superpowers plans and specs.
 
 - **See everything at a glance:** every plan and spec on a kanban board (Todo, In Progress, Done), or in a list with `1`.
+- **Keep related docs together:** linked specs and plans appear in one group under the most active plan's status. Filtering by either title reveals the full group.
+- **Switch in the preview:** use the **Spec** and **Plan** buttons in the web preview, or `[` / `]` in the terminal, to move between linked docs.
 - **Watch your agent work:** cards move live as it ticks checkboxes, updates status lines, and writes new docs.
 - **Take the next step in one key:** copy a ready-made prompt to execute a plan, or to write the plan for a spec.
 - **Read comfortably:** read rendered Markdown in either viewer. The web preview draws static Mermaid diagrams, and the terminal shows their source. Press `m` to see the full Markdown source.
@@ -63,6 +65,7 @@ Both viewers share these keys. Press `?` for the full list.
 | arrows / `h` `j` `k` `l`    | Move between cards, docs and columns; scroll a focused doc                   |
 | `Enter` / `space` · `Esc`   | Preview a card beside the board, or read a doc · close / clear the filter    |
 | `1` / `2` / `Tab` · `o`     | List / kanban / toggle · open the card in the list                           |
+| `[` / `]`                   | Switch between linked documents in the terminal preview                      |
 | `PgUp` `PgDn` `b` · `g` `G` | Page the doc · top / bottom                                                  |
 | `/` · `c` `C`               | Filter by title or filename · fold the group / all groups                    |
 | `x` · `a`                   | The doc's main action (see below) · all actions                              |
@@ -80,7 +83,7 @@ The main action (`x`, or the button beside each doc) follows the Superpowers flo
 | Spec without a plan      | **Create plan**: copies a `writing-plans` prompt                      |
 | Done spec without a plan | None; nothing left to do                                              |
 
-`a` (or `⋯`) also copies the doc's path or a "summarise what remains" prompt, and opens the doc in your editor. On the web board, unfinished plan cards have a **Copy Execution Prompt** button.
+`a` (or `⋯`) also copies the doc's path or a "summarise what remains" prompt, and opens the doc in your editor. On the web board, standalone unfinished plan cards have a **Copy Execution Prompt** button. For linked groups, open the card and switch to the plan to see its actions.
 
 Paste the prompt into your agent. It asks the agent to keep the doc current (set `Status: IN PROGRESS`, tick each `- [ ]`, then `Status: IMPLEMENTED`) at its absolute path, so even an agent in a git worktree moves the card on your board. Copying uses `pbcopy`, `wl-copy`, `xclip`, `xsel` or `clip`, falling back to OSC 52; the web viewer shows the text to copy by hand if the browser blocks the clipboard.
 

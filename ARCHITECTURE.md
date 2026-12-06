@@ -11,7 +11,7 @@ superpowers-viewer/
 ├── src/                    # The CLI package (Node ≥ 22, ESM, zero runtime dependencies)
 │   ├── cli.ts              # Entry point (bin `spview`): parses flags, picks TUI / web / TSV
 │   ├── docs.ts             # loadDocs(root): reads plans/*.md and specs/*.md; watchDocs(root, cb); re-exports status.ts
-│   ├── status.ts           # Pure, shared with the web bundle: status parsing, ordering, filters, prompts
+│   ├── status.ts           # Pure, shared with the web bundle: status parsing, ordering, linked groups, filters, prompts
 │   ├── tui.ts              # Terminal UI: raw ANSI rendering, input parser, list/kanban/menus, file watching
 │   └── web.ts              # node:http server for --web: /api/docs, /api/events, /api/open, static files
 ├── web/                    # React app for --web, prebuilt into dist/web (all dev dependencies)
@@ -55,7 +55,8 @@ superpowers-viewer/
                                                       ▼                                   │ sets Status line
                                             ┌──────────────────┐                          │
                                             │ status.ts (pure) │ parseStatus, sortDocs,   │
-                                            │                  │ executePrompt, ALL_DONE  │
+                                            │                  │ groupDocs, executePrompt, │
+                                            │                  │ ALL_DONE                  │
                                             └──────────────────┘                          │
    [User] ──keys/mouse──▶ cli.ts ──┬──▶ tui.ts  (default, TTY) ── copies prompt ─▶ [Coding agent]
                                    ├──▶ web.ts  (--web) ◀─HTTP/SSE─▶ [Browser: web/ React app, imports status.ts]
@@ -71,6 +72,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 - `Doc` is `{ kind, name, path, title, status, body }`; `Status` is `in-progress | todo | unknown | done`.
 - `parseStatus` reads the first `Status:` line (blockquote, bold or front matter). Clauses are read in order and the first naming a status wins; a bare `Approved`/`Accepted` (the brainstorming approval gate) means Todo. Without a status line, checkboxes decide (none / some / all ticked), else `unknown` ("No Status").
 - `linkSpecs` (run by `loadDocs` before sorting): records every spec's linked plans in `Doc.plans` (either direction, whole filename); a spec whose own text says nothing about progress takes their status and gets `fromPlan`, shown as "from plan".
+- `groupDocs(docs, query)` joins linked docs in either direction, deduplicates shared plans, and returns `{ id, status, docs }` groups. `id` is the first member's path; `docs` puts specs before plans, newest filename first within each kind. A group follows its most active plan's status, while documents retain their own status. Filtering returns the full group when any member matches.
 - `primaryAction(doc, docs)`: the main action both UIs show and bind to `x`. Plan → execute; spec with a plan → open it (unfinished first, else newest); other spec → create; Done spec without a plan → none.
 - `ORDER` (list: unfinished first, done last), `KANBAN` (columns), `DEFAULT_COLLAPSED` (Done folded), `stepVisible` (j/k skipping folded groups), `allDone` / `ALL_DONE` (empty state).
 - `executePrompt` / `readPrompt` build the prompts the action menu copies, written against the Superpowers skills: `writing-plans` for a spec; `subagent-driven-development` / `executing-plans` for a plan, asking the controller to keep the Status line and checkboxes current at the main checkout's absolute path (the file spview watches, not a worktree copy).
@@ -81,7 +83,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 
 - `run(root, docs, io)` owns one state object `st` and redraws the whole screen on every event (`render()`); views are functions of `st` returning lines.
 - Alternate screen, hidden cursor, SGR mouse (1000/1002/1006). `parseInput` turns raw bytes into keys and mouse events (click, release, drag, wheel). `NO_COLOR` honoured.
-- Views: list (left list, right doc pane, independent scrolling), kanban (board + peek pane), help, action menu (`a`, built per doc by `actionsFor`; `x` runs `primaryAction` directly, and Open plan jumps via `openDoc`), copy confirmation, all-done empty state.
+- Views: grouped list (left list, right doc pane, independent scrolling), kanban (one card per linked group + peek pane), help, action menu (`a`, built per doc by `actionsFor`; `x` runs `primaryAction` directly, and Open plan jumps via `openDoc`), copy confirmation, all-done empty state. `[` and `]` switch the active document in a multi-doc preview while keeping the group selected. Live refresh preserves the filter and moves selection to a surviving result when possible; if deletion leaves no results, the TUI clears the filter only to keep a surviving linked preview open.
 - Text selection happens in-app inside the doc pane (drag → highlight → copy on release), so it never spans the list.
 - `IO` (`input`, `output`, `exit`, optional `copy`) is injected so tests run without a TTY or a real clipboard.
 - `watchDocs` (in `docs.ts`) reloads on any write and keeps the cursor on the same doc.
@@ -98,8 +100,8 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 
 - React 19, Tailwind v4, shadcn/ui (Radix), react-markdown + remark-gfm, lucide icons; built with Vite 8.
 - `DocBody` shares the Markdown preview between the list and kanban sheet. `MarkdownPre` sends fenced `mermaid` blocks to `MermaidDiagram` and keeps the source visible on render failure. `MermaidDiagram` requests SVG from the on-demand renderer frame.
-- Mirrors the TUI: grouping, folding (persisted in `localStorage`), filter, keys (`/`, `1`/`2`, `j`/`k`, `c`/`C`, `a`, `x`), kanban side sheet, all-done page.
-- `DocActions`: the `primaryAction` button (Execute / Open / Create plan, or none) plus a `⋯` menu; cards show only the `⋯`. Actions get a `Ctx` (`docs`, `root`, `notify`, `openDoc`).
+- Mirrors the TUI: linked-doc grouping, folding (persisted in `localStorage`), filter, keys (`/`, `1`/`2`, `j`/`k`, `c`/`C`, `a`, `x`), kanban side sheet, all-done page. The list preview and board sheet show buttons to switch among a group's specs and plans without leaving the preview. Refresh keeps the query and current matching result set; when the active linked preview member disappears, it falls back to a surviving group member.
+- `DocActions`: the `primaryAction` button (Execute / Open / Create plan, or none) plus a `⋯` menu. Standalone cards show `⋯` and eligible unfinished plans also show **Copy Execution Prompt**; linked cards show member buttons, with the active document's actions in the sheet. Actions get a `Ctx` (`docs`, `root`, `notify`, `openDoc`).
 - The selected doc lives in the URL hash. Live refresh via `EventSource('/api/events')`, plus reload on window focus.
 - Global keys use `useEffectEvent` so listeners attach once; they stand down while a dialog or menu is open.
 
@@ -117,7 +119,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 
 ## 6. Deployment & Infrastructure
 
-- Distributed as an npm package (`npm install -g superpowers-viewer`); `files` ships `dist/src` and `dist/web` only.
+- Published as `superpowers-viewer` on npm starting with `0.1.0`. Install with `npm install -g superpowers-viewer`. The package ships `dist/src` and `dist/web`.
 - `prepare` runs `npm run build`: `tsc` (CLI + tests), `tsc -p web` (type check), `vite build` (web app).
 - Vite builds `index.html` and `mermaid.html` as separate entries. The renderer frame and its local chunks load on the first Mermaid preview.
 - Runs on the user's machine only; no monitoring.
@@ -156,7 +158,6 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 
 ## 9. Future Considerations / Roadmap
 
-- Not yet published to npm.
 - Column widths assume one cell per UTF-16 unit (`fit`): CJK titles and single-unit emoji misalign. Switch to a string-width function if users hit it.
 - `parseInput` assumes the terminal never splits an escape sequence across reads.
 - The TUI preview (`wrap(…, raw=false)`) drops inline markers instead of styling them (no inline bold/italic), and does not nest quotes or wrap table cells; the web app renders GFM and static Mermaid diagrams. Mermaid fences remain code in the TUI. `m` shows the raw source in both.
@@ -175,6 +176,7 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 - **Superpowers**: a skills library for coding agents: brainstorming → writing-plans → subagent-driven-development / executing-plans.
 - **Spec**: design doc from brainstorming, `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`; shown as `S`. Written first.
 - **Plan**: implementation plan from writing-plans, `docs/superpowers/plans/`, `- [ ]` steps and a `**Spec:**` link; shown as `P`.
+- **Linked document group**: a spec and its linked plans, shown once in List and once as a Kanban card under the most active plan's status.
 - **Status line**: `> **Status: …**` under a doc's title; the main status signal.
 - **No Status**: a doc with neither a recognisable status nor checkboxes.
 - **Preview / raw**: the doc pane's two modes, toggled with `m`: rendered Markdown (default) or the source as written.

@@ -1,6 +1,6 @@
 # Local Superpowers Docs Viewer — Design
 
-> **Status: IMPLEMENTED.** Terminal UI shipped as the `superpowers-viewer` npm package (`spview`). Replaces the earlier browser-based options (docmd, mdbrowse). See the [implementation plan](../plans/2026-11-29-local-superpowers-docs-viewer.md).
+> **Status: IMPLEMENTED.** `47402f6` (npm release 0.1.0). Terminal UI shipped as `superpowers-viewer` (`spview`), replacing the earlier browser-based options (docmd, mdbrowse). See the [implementation plan](../plans/2026-11-29-local-superpowers-docs-viewer.md).
 
 ## Goal
 
