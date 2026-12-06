@@ -848,18 +848,17 @@ export function run(
     let index = view.list.findIndex(({ doc }) => doc.path === cur);
     if (index < 0 && previous) {
       const paths = new Set(previous.docs.map((d) => d.path));
-      const removed = !all.some((d) => d.path === cur);
-      const remaining =
-        removed && previewOpen && st.query
-          ? groupDocs(all, '').find((group) => group.docs.some((d) => paths.has(d.path)))
-          : view.list.find(({ doc }) => paths.has(doc.path))?.group;
-      const fallback = remaining?.docs[0];
-      index = listIndex(fallback);
-      if (fallback && index < 0) {
-        st.query = ''; // reveal the surviving group when its only match was deleted
-        view = groupViews();
-        index = listIndex(fallback);
+      const firstVisible = () => view.list.find(({ doc }) => paths.has(doc.path))?.group.docs[0];
+      let fallback = firstVisible();
+      if (!fallback && previewOpen && st.query) {
+        const surviving = all.filter((d) => paths.has(d.path));
+        if (surviving.length && surviving.length < paths.size) {
+          st.query = ''; // deletion left no surviving member's group visible
+          view = groupViews();
+          fallback = surviving.find((d) => d.path === cur) ?? firstVisible();
+        }
       }
+      index = listIndex(fallback);
     }
     st.sel = Math.max(0, index);
     if (view.list[st.sel]?.doc.path !== cur) {

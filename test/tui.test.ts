@@ -202,6 +202,40 @@ test('the watcher keeps the Kanban preview open when its only matching member is
   assert.match(titles(t.screen()), /Docs 3\/3.*spec · Done · .*gamma/);
 });
 
+function sharedPlanRepo(): string {
+  const root = linkedRepo();
+  fs.writeFileSync(
+    path.join(root, 'docs/superpowers/specs/2026-02-01-zeta.md'),
+    '# Zeta Spec\n\nStatus: done\n\n**Plan:** 2026-01-01-alpha.md\n',
+  );
+  return root;
+}
+
+test('the watcher preserves a matching spec filter when deletion splits the group', async () => {
+  const t = start(sharedPlanRepo(), 110, 20, false, false);
+  t.press('/', 'Gamma', K.enter, K.enter, '[');
+  assert.match(titles(t.screen()), /plan · In Progress · .*alpha/);
+  await new Promise((r) => setTimeout(r, 100)); // macOS FSEvents needs a moment to arm
+  fs.rmSync(path.join(t.root, 'docs/superpowers/plans/2026-01-01-alpha.md'));
+  await waitForFrame(t, /4 docs/);
+  assert.match(titles(t.screen()), /Done \(1\).*spec · Done · .*gamma/);
+  t.press('o');
+  assert.match(titles(t.screen()), /Docs 1\/1\s+\/Gamma.*spec · Done · .*gamma/);
+});
+
+test('the watcher retains the active spec when its linked plan was the only filter match', async () => {
+  const t = start(sharedPlanRepo(), 110, 20, false, false);
+  t.press('/', 'Alpha', K.enter, K.enter, ']');
+  assert.match(titles(t.screen()), /spec · Done · .*gamma/);
+  assert.match(footer(t.screen()), /clear filter/);
+  await new Promise((r) => setTimeout(r, 100)); // macOS FSEvents needs a moment to arm
+  fs.rmSync(path.join(t.root, 'docs/superpowers/plans/2026-01-01-alpha.md'));
+  await waitForFrame(t, /4 docs/);
+  assert.match(titles(t.screen()), /Done \(2\).*spec · Done · .*gamma/);
+  assert.match(footer(t.screen()), /next card/);
+  assert.doesNotMatch(footer(t.screen()), /clear filter/);
+});
+
 test('the preview cycles through every spec and plan in a group with a shared plan', () => {
   const root = linkedRepo();
   fs.writeFileSync(
