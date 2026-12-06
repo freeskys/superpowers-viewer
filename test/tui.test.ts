@@ -95,6 +95,11 @@ const leftPanel = (screen: string) =>
     .join('\n');
 const rowOf = (screen: string, text: string) => lines(screen).findIndex((l) => leftOf(l, 0).includes(text));
 
+async function waitForFrame(t: ReturnType<typeof start>, pattern: RegExp): Promise<void> {
+  for (let i = 0; i < 40 && !pattern.test(t.screen()); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.match(t.screen(), pattern);
+}
+
 function linkedRepo(): string {
   const root = makeRepo();
   fs.appendFileSync(path.join(root, 'docs/superpowers/plans/2026-01-01-alpha.md'), '\n**Spec:** 2026-01-03-gamma.md\n');
@@ -150,6 +155,51 @@ test('Kanban refresh follows a moving group and falls back within it when the op
   t.press('r');
   assert.match(titles(t.screen()), /Done \(1\).*spec · Done · .*gamma/);
   assert.match(footer(t.screen()), /next card/);
+});
+
+test('the watcher keeps an open List preview when the last linked group completes', async () => {
+  const root = linkedRepo();
+  fs.rmSync(path.join(root, 'docs/superpowers/plans/2026-01-02-beta.md'));
+  fs.rmSync(path.join(root, 'docs/superpowers/specs/2026-01-04-delta.md'));
+  const t = start(root, 110, 20, false);
+  t.press(K.enter, ']');
+  assert.match(titles(t.screen()), /plan · In Progress · .*alpha/);
+  await new Promise((r) => setTimeout(r, 100)); // macOS FSEvents needs a moment to arm
+  fs.appendFileSync(path.join(root, 'docs/superpowers/plans/2026-01-01-alpha.md'), '\nStatus: done\n');
+  await waitForFrame(t, /Done \(2\)/);
+  assert.match(titles(t.screen()), /Docs 2\/2.*plan · Done · .*alpha/);
+  assert.match(footer(t.screen()), /\[\/\].*Spec.*Plan.*↑↓ scroll/i);
+  t.press('[');
+  assert.match(titles(t.screen()), /Docs 1\/2.*spec · Done · .*gamma/);
+  t.press('c');
+  assert.match(titles(t.screen()), /All done/);
+});
+
+test('the watcher shows the List celebration when the last standalone plan completes', async () => {
+  const root = makeRepo();
+  fs.rmSync(path.join(root, 'docs/superpowers/plans/2026-01-02-beta.md'));
+  fs.rmSync(path.join(root, 'docs/superpowers/specs'), { recursive: true });
+  const t = start(root, 110, 20, false);
+  assert.match(titles(t.screen()), /plan · In Progress · .*alpha/);
+  await new Promise((r) => setTimeout(r, 100)); // macOS FSEvents needs a moment to arm
+  fs.appendFileSync(path.join(root, 'docs/superpowers/plans/2026-01-01-alpha.md'), '\nStatus: done\n');
+  await waitForFrame(t, /Done \(1\)/);
+  assert.match(titles(t.screen()), /All done/);
+});
+
+test('the watcher keeps the Kanban preview open when its only matching member is deleted', async () => {
+  const t = start(linkedRepo(), 110, 20, false, false);
+  t.press('/', 'Alpha', K.enter, K.enter, ']');
+  assert.match(titles(t.screen()), /plan · In Progress · .*alpha/);
+  assert.match(footer(t.screen()), /clear filter/);
+  await new Promise((r) => setTimeout(r, 100)); // macOS FSEvents needs a moment to arm
+  fs.rmSync(path.join(t.root, 'docs/superpowers/plans/2026-01-01-alpha.md'));
+  await waitForFrame(t, /3 docs/);
+  assert.match(titles(t.screen()), /Done \(1\).*spec · Done · .*gamma/);
+  assert.match(footer(t.screen()), /next card/);
+  assert.doesNotMatch(footer(t.screen()), /clear filter/);
+  t.press('o');
+  assert.match(titles(t.screen()), /Docs 3\/3.*spec · Done · .*gamma/);
 });
 
 test('the preview cycles through every spec and plan in a group with a shared plan', () => {

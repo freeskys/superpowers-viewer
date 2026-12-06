@@ -838,6 +838,7 @@ export function run(
   function reload(): boolean {
     const cur = current()?.path;
     const previous = currentGroup();
+    const previewOpen = st.mode === 'list' ? !celebrates() : st.peek;
     all = loadDocs(root);
     if (!all.length) {
       quit('All docs disappeared from ' + root);
@@ -847,8 +848,18 @@ export function run(
     let index = view.list.findIndex(({ doc }) => doc.path === cur);
     if (index < 0 && previous) {
       const paths = new Set(previous.docs.map((d) => d.path));
-      const remaining = view.list.find(({ doc }) => paths.has(doc.path))?.group;
-      index = listIndex(remaining?.docs[0]);
+      const removed = !all.some((d) => d.path === cur);
+      const remaining =
+        removed && previewOpen && st.query
+          ? groupDocs(all, '').find((group) => group.docs.some((d) => paths.has(d.path)))
+          : view.list.find(({ doc }) => paths.has(doc.path))?.group;
+      const fallback = remaining?.docs[0];
+      index = listIndex(fallback);
+      if (fallback && index < 0) {
+        st.query = ''; // reveal the surviving group when its only match was deleted
+        view = groupViews();
+        index = listIndex(fallback);
+      }
     }
     st.sel = Math.max(0, index);
     if (view.list[st.sel]?.doc.path !== cur) {
@@ -856,6 +867,8 @@ export function run(
       st.drag = null;
     }
     st.follow = true;
+    if (st.mode === 'list' && previewOpen && previous && previous.docs.length > 1 && celebrates())
+      st.collapsed.delete('done'); // keep the linked preview visible when the last group finishes
     if (st.mode === 'kanban') toKanban(); // the cursor follows the card if its status column changed
     return true;
   }
