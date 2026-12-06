@@ -1062,6 +1062,7 @@ function KanbanView({
 }) {
   const [peekPath, setPeekPath] = usePeekPath(groups, shown);
   const [menuOpen, setMenuOpen] = useState(false);
+  if (!peekPath && menuOpen) setMenuOpen(false);
   const columns = KANBAN.filter((s) => s !== 'unknown' || shown.some((d) => d.status === s));
   const finished = shown.length > 0 && shown.every((group) => allDone(group.docs));
   const peekGroup = findGroup(groups, peekPath);
