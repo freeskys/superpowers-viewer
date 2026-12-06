@@ -393,24 +393,47 @@ function findGroup(groups: DocGroup[], path: string | undefined) {
   return path ? groups.find((group) => group.docs.some((doc) => doc.path === path)) : undefined;
 }
 
-function useDocumentPath(groups: DocGroup[], initialPath = '', selectFirst = false) {
-  const [path, setPath] = useState(initialPath);
+function refreshedPath(groups: DocGroup[], previousGroups: DocGroup[], path: string, matches = groups) {
+  if (findGroup(groups, path)) return path;
+  const previous = findGroup(previousGroups, path);
+  if (!previous) return '';
+  const oldPaths = new Set(previous.docs.map((doc) => doc.path));
+  const survivingGroup = (candidates: DocGroup[]) =>
+    findGroup(candidates, previous.id) ?? candidates.find((group) => group.docs.some((doc) => oldPaths.has(doc.path)));
+  return (survivingGroup(matches) ?? survivingGroup(groups))?.docs[0].path ?? '';
+}
+
+function usePeekPath(groups: DocGroup[], matches: DocGroup[]) {
+  const [path, setPath] = useState('');
   const [previousGroups, setPreviousGroups] = useState(groups);
   if (previousGroups !== groups) {
     setPreviousGroups(groups);
-    if (!findGroup(groups, path)) {
-      const previous = findGroup(previousGroups, path);
-      let next = selectFirst ? (groups[0]?.docs[0].path ?? '') : '';
-      if (previous) {
-        const oldPaths = new Set(previous.docs.map((doc) => doc.path));
-        const remaining =
-          findGroup(groups, previous.id) ?? groups.find((g) => g.docs.some((d) => oldPaths.has(d.path)));
-        next = remaining?.docs[0].path ?? next;
-      }
-      setPath(next);
-    }
+    setPath(refreshedPath(groups, previousGroups, path, matches));
   }
   return [path, setPath] as const;
+}
+
+function useListSelection(groups: DocGroup[], matches: DocGroup[], query: string) {
+  const [selection, setSelection] = useState(() => ({ groups, query, selected: hashPath(), displayed: '' }));
+  const select = useCallback((path: string) => {
+    setSelection((previous) => ({ ...previous, selected: path, displayed: path }));
+  }, []);
+  if (selection.groups !== groups || selection.query !== query) {
+    const sameFilter = query !== '' && query === selection.query;
+    const retained = sameFilter ? refreshedPath(groups, selection.groups, selection.displayed, matches) : '';
+    // A filtered preview can be temporary. Keep the unfiltered selection unless it was also the displayed doc.
+    const retainedSelection = selection.displayed === selection.selected ? retained : '';
+    const selected =
+      selection.groups === groups
+        ? selection.selected
+        : retainedSelection ||
+          refreshedPath(groups, selection.groups, selection.selected) ||
+          groups[0]?.docs[0].path ||
+          '';
+    const displayed = retained || (findGroup(matches, selected) ? selected : (matches[0]?.docs[0].path ?? ''));
+    setSelection({ groups, query, selected, displayed });
+  }
+  return [selection.selected, selection.displayed, select] as const;
 }
 
 function usePreviewScroll(path: string | undefined) {
@@ -511,17 +534,23 @@ export function App() {
   }, [dark]);
 
   const groups = useMemo(() => groupDocs(docs, ''), [docs]);
-  const shown = useMemo(
+  const matches = useMemo(
     () => (query ? groups.filter((g) => filterDocs(g.docs, query).length) : groups),
     [groups, query],
   );
+  const [selected, displayed, setSelected] = useListSelection(groups, matches, query);
+  const currentGroup = findGroup(groups, displayed);
+  const current = currentGroup?.docs.find((doc) => doc.path === displayed);
+  // Keep a surviving preview's group reachable when a live refresh removes its only filter match.
+  const shown = useMemo(() => {
+    if (!currentGroup || matches.includes(currentGroup)) return matches;
+    const visible = new Set(matches).add(currentGroup);
+    return groups.filter((group) => visible.has(group));
+  }, [groups, matches, currentGroup]);
   const shownDocs = useMemo(
     () => shown.flatMap((group) => group.docs.map((doc) => ({ doc, status: group.status }))),
     [shown],
   );
-  const [selected, setSelected] = useDocumentPath(groups, hashPath(), true);
-  const current = shownDocs.find(({ doc }) => doc.path === selected)?.doc ?? shownDocs[0]?.doc;
-  const currentGroup = findGroup(shown, current?.path);
 
   const selectPath = useCallback(
     (path: string) => {
@@ -718,7 +747,7 @@ export function App() {
               shown={shown}
               current={current}
               currentGroup={currentGroup}
-              party={!query && allDone(docs) && collapsed.has('done')}
+              finished={allDone(docs)}
               query={query}
               select={select}
               openLink={openLink}
@@ -730,7 +759,7 @@ export function App() {
           ) : (
             <KanbanView
               groups={groups}
-              shown={shown}
+              shown={matches}
               openFull={(d) => {
                 select(d);
                 setView('list');
@@ -849,7 +878,7 @@ function ListView({
   shown,
   current,
   currentGroup,
-  party,
+  finished,
   query,
   select,
   openLink,
@@ -861,7 +890,7 @@ function ListView({
   shown: DocGroup[];
   current?: Doc;
   currentGroup?: DocGroup;
-  party: boolean;
+  finished: boolean;
   query: string;
   select: (d: Doc) => void;
   openLink: (href: string) => boolean;
@@ -872,6 +901,14 @@ function ListView({
 }) {
   const groups = ORDER.filter((s) => shown.some((d) => d.status === s));
   const allCollapsed = groups.length > 0 && groups.every((s) => hidden.has(s));
+  const linked = (currentGroup?.docs.length ?? 0) > 1;
+  const [completion, setCompletion] = useState({ finished, linked, keepPreview: false });
+  // A live completion can fold Done while someone is reading a linked group.
+  const keepPreview = finished && (completion.finished ? completion.keepPreview : completion.linked && !!current);
+  if (completion.finished !== finished || completion.linked !== linked) {
+    setCompletion({ finished, linked, keepPreview });
+  }
+  const party = finished && !query && hidden.has('done') && !keepPreview;
   const active = useRef<HTMLButtonElement>(null);
   const previewScroll = usePreviewScroll(current?.path);
   // Braces matter: Chrome's scrollIntoView returns a Promise, and an effect must not return one
@@ -1012,7 +1049,7 @@ function KanbanView({
   openLink: (href: string) => boolean;
   ctx: Ctx;
 }) {
-  const [peekPath, setPeekPath] = useDocumentPath(groups);
+  const [peekPath, setPeekPath] = usePeekPath(groups, shown);
   const [menuOpen, setMenuOpen] = useState(false);
   const columns = KANBAN.filter((s) => s !== 'unknown' || shown.some((d) => d.status === s));
   const peekGroup = findGroup(groups, peekPath);
@@ -1021,6 +1058,7 @@ function KanbanView({
   const at = column.findIndex((group) => group.id === peekGroup?.id);
   const previewScroll = usePreviewScroll(peek?.path);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const currentCard = useRef<HTMLButtonElement>(null);
   const step = (delta: number) => {
     const next = column[at + delta];
     if (at >= 0 && next) setPeekPath(next.docs[0].path);
@@ -1103,6 +1141,7 @@ function KanbanView({
                         <CardHeader className="flex items-start gap-1 px-3">
                           <CardTitle className="flex-1 text-sm leading-snug">
                             <button
+                              ref={group.id === peekGroup?.id ? currentCard : undefined}
                               type="button"
                               aria-label={`Preview ${d.title}`}
                               className="w-full cursor-pointer rounded text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -1140,6 +1179,7 @@ function KanbanView({
         open={!!peek}
         onOpenChange={(open) => {
           if (open) return;
+          if (!returnFocus.current?.isConnected) returnFocus.current = currentCard.current;
           setPeekPath('');
           ctx.dismissToast(); // the toast lives inside the panel, which is about to go
         }}
