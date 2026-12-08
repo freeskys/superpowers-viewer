@@ -862,7 +862,7 @@ test('all docs done: list shows a celebration instead of a doc until Done is unf
   t.press('c');
   s = t.screen();
   assert.doesNotMatch(s, /All Superpowers shipped/);
-  assert.match(titles(s), /plan · Done/);
+  assert.match(titles(s), /spec · Done/);
   t.press('/', 'A', K.enter, 'c'); // a filter always shows matches
   assert.doesNotMatch(t.screen(), /All Superpowers shipped/);
 });

@@ -55,9 +55,24 @@ function readStatus(text: string): { status: Status; weak: boolean } {
   return { status: checked === boxes.length ? 'done' : checked ? 'in-progress' : 'todo', weak: false };
 }
 
+// "2026-12-07-linked-documents-design.md" -> "linked-documents".
+export function topicSlug(name: string): string {
+  return name
+    .replace(/\.md$/i, '')
+    .replace(/^\d{4}-\d{2}-\d{2}-/, '')
+    .replace(/(^|-)design$/, ''); // a bare "design" left after the date is the suffix too: empty slug
+}
+
+// The label of a linked group: the slug every member shares.
+export function groupCategory(docs: Pick<Doc, 'name'>[]): string | undefined {
+  const [first, ...rest] = docs.map((d) => topicSlug(d.name));
+  return rest.length && first && rest.every((slug) => slug === first) ? first : undefined;
+}
+
 // Superpowers writes the spec first (brainstorming) and never gives it a status line; the plan
 // (writing-plans) links its spec and carries the progress. So a spec whose own text says nothing about
-// progress takes it from the plans linked to it, in either direction (by filename). Explicit status wins.
+// progress takes it from the plans linked to it, in either direction (by filename), or sharing its topic slug.
+// Explicit status wins.
 export function linkSpecs<T extends Pick<Doc, 'kind' | 'name' | 'body' | 'status' | 'plans' | 'fromPlan'>>(
   docs: T[],
 ): T[] {
@@ -66,7 +81,10 @@ export function linkSpecs<T extends Pick<Doc, 'kind' | 'name' | 'body' | 'status
   const mentions = (text: string, name: string) => new RegExp(`(?<![\\w-])${esc(name)}(?![\\w-])`).test(text); // whole filename only
   for (const spec of docs) {
     if (spec.kind !== 'spec') continue;
-    const linked = plans.filter((p) => mentions(p.body, spec.name) || mentions(spec.body, p.name));
+    const slug = topicSlug(spec.name);
+    const mentioned = plans.filter((p) => mentions(p.body, spec.name) || mentions(spec.body, p.name));
+    const sameSlug = plans.filter((p) => slug && topicSlug(p.name) === slug);
+    const linked = [...new Set([...mentioned, ...sameSlug])];
     if (!linked.length) continue;
     spec.plans = linked.map((p) => p.name);
     if (!readStatus(spec.body).weak) continue;

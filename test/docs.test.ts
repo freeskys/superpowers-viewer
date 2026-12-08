@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   executePrompt,
+  groupCategory,
   groupDocs,
   linkSpecs,
   primaryAction,
@@ -138,6 +139,48 @@ test('linkSpecs: a spec with no status of its own takes it from the plans linked
   assert.deepEqual(by['e-design.md'], ['unknown', undefined]);
   assert.deepEqual(by['f-design.md'], ['in-progress', 'a.md,b.md']);
   assert.equal(linkSpecs([doc('spec', 's.md', '# S'), doc('plan', 'p.md', '[s](s.md)')])[0].status, 'todo'); // a linked plan with no progress yet
+});
+
+test('linkSpecs joins a spec and a plan that share a topic slug', () => {
+  const doc = (kind: 'plan' | 'spec', name: string, body: string) => ({
+    kind,
+    name,
+    body,
+    status: parseStatus(body),
+    plans: undefined as string[] | undefined,
+    fromPlan: undefined as boolean | undefined,
+  });
+  const docs = linkSpecs([
+    doc('spec', '2026-12-07-linked-documents-design.md', '# Spec'),
+    doc('plan', '2026-12-06-linked-documents.md', '# Plan\n\n- [ ] one'),
+    doc('spec', '2026-01-01-alpha-design.md', '# Alpha'),
+    doc('plan', '2026-01-01-alpha-beta.md', '# Other\n\n- [ ] one'),
+    doc('spec', '2026-01-01-design.md', '# Empty'),
+    doc('plan', '2026-01-02-design.md', '# Empty plan\n\n- [ ] one'),
+    doc('spec', '2026-02-01-gamma-design.md', '# Gamma\n\nsee 2026-02-02-other.md'),
+    doc('plan', '2026-02-02-other.md', '# Other plan\n\n- [x] one'),
+    doc('spec', '2026-03-01-both-design.md', '# Both\n\nsee 2026-03-01-both.md'),
+    doc('plan', '2026-03-01-both.md', '# Both plan\n\n- [x] one'),
+  ]);
+  const plansOf = (name: string) => docs.find((d) => d.name === name)!.plans;
+  assert.deepEqual(plansOf('2026-12-07-linked-documents-design.md'), ['2026-12-06-linked-documents.md']);
+  assert.equal(docs.find((d) => d.name === '2026-12-07-linked-documents-design.md')!.status, 'todo');
+  assert.equal(docs.find((d) => d.name === '2026-12-07-linked-documents-design.md')!.fromPlan, true);
+  assert.equal(plansOf('2026-01-01-alpha-design.md'), undefined);
+  assert.equal(plansOf('2026-01-01-design.md'), undefined);
+  assert.deepEqual(plansOf('2026-02-01-gamma-design.md'), ['2026-02-02-other.md']);
+  assert.deepEqual(plansOf('2026-03-01-both-design.md'), ['2026-03-01-both.md']);
+  const named = docs.find((d) => d.name === '2026-12-07-linked-documents-design.md')!;
+  assert.deepEqual(primaryAction(named, docs), {
+    kind: 'open',
+    plan: docs.find((d) => d.name === '2026-12-06-linked-documents.md'),
+  });
+  assert.equal(groupCategory([{ name: '2026-12-06-linked-documents.md' }]), undefined);
+  assert.equal(
+    groupCategory([{ name: '2026-12-07-linked-documents-design.md' }, { name: '2026-12-06-linked-documents.md' }]),
+    'linked-documents',
+  );
+  assert.equal(groupCategory([{ name: '2026-02-01-gamma-design.md' }, { name: '2026-02-02-other.md' }]), undefined);
 });
 
 test('groupDocs joins linked documents and filters by any member without hiding group members', () => {
