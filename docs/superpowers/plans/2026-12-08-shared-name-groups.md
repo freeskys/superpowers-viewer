@@ -1,6 +1,6 @@
 # Shared-name Groups Implementation Plan
 
-> **Status: NOT IMPLEMENTED.**
+> **Status: IMPLEMENTED.** `281fa39` (Task 1, slug linking, is on `main`). Task 2, the category label, is not in that commit.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Execute with Orca orchestration under `AGENTS.md`. Track gates and task progress in claude-mem `work_state`.
 

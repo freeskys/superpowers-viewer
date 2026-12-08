@@ -1,6 +1,6 @@
 # Shared-name groups
 
-> **Status: NOT IMPLEMENTED.** Specs and plans that share a topic slug are not linked unless one file names the other, and a linked group has no category label.
+> **Status: IMPLEMENTED.** `281fa39`. A shared topic slug links the documents. The category label is not shown in the terminal or the web UI.
 
 ## Goal
 
