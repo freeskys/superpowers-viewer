@@ -42,3 +42,11 @@ Rules:
 - Set `IN PROGRESS` when execution starts and `IMPLEMENTED` in the commit that completes it. A spec follows the status of the plan that implements it.
 - Read the tag before treating a doc as a description of current code. `NOT IMPLEMENTED` means the code may differ from the doc.
 - An untagged doc has unknown status. Verify it against the code before relying on it; tag it only after checking.
+
+## Workflow models
+
+Use these repository model overrides for the corresponding roles. Roles without a row inherit the workflow defaults. Resolve them before starting or delegating work.
+
+| Role     | Harness | Model             | Effort   |
+| -------- | ------- | ----------------- | -------- |
+| Planning | claude  | `claude-opus-5-5` | `medium` |
