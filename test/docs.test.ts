@@ -56,6 +56,12 @@ test('parseStatus reads explicit status lines', () => {
   assert.equal(parseStatus('> **Status: Accepted.**'), 'todo');
 });
 
+test('parseStatus maps the three rskills status lines', () => {
+  assert.equal(parseStatus('# T\n\n> **Status: NOT IMPLEMENTED.**'), 'todo');
+  assert.equal(parseStatus('# T\n\n> **Status: IN PROGRESS.**'), 'in-progress');
+  assert.equal(parseStatus('# T\n\n> **Status: IMPLEMENTED.**'), 'done');
+});
+
 test('parseStatus falls back to checkboxes', () => {
   assert.equal(parseStatus('- [ ] a\n- [ ] b'), 'todo');
   assert.equal(parseStatus('- [x] a\n- [ ] b'), 'in-progress');
