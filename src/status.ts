@@ -3,6 +3,7 @@ export type Status = 'in-progress' | 'todo' | 'unknown' | 'done';
 
 export interface Doc {
   kind: 'plan' | 'spec';
+  repo?: string;
   name: string;
   path: string;
   title: string;
@@ -102,14 +103,14 @@ export function linkSpecs<T extends Pick<Doc, 'kind' | 'name' | 'body' | 'status
 // The doc's main action (x / the primary button). A spec that already has a plan opens it (an unfinished one first,
 // then the newest) instead of creating another; a finished spec with no plan has nothing left to do.
 export type Primary<T> = { kind: 'execute' } | { kind: 'create' } | { kind: 'open'; plan: T } | null;
-export function primaryAction<T extends Pick<Doc, 'kind' | 'name' | 'status' | 'plans'>>(
+export function primaryAction<T extends Pick<Doc, 'kind' | 'name' | 'status' | 'plans' | 'repo'>>(
   doc: T,
   docs: T[],
 ): Primary<T> {
   if (doc.kind === 'plan') return { kind: 'execute' };
   const linked = new Set(doc.plans);
   const plan = docs
-    .filter((d) => d.kind === 'plan' && linked.has(d.name))
+    .filter((d) => d.kind === 'plan' && d.repo === doc.repo && linked.has(d.name))
     .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || b.name.localeCompare(a.name))[0];
   if (plan) return { kind: 'open', plan };
   return doc.status === 'done' ? null : { kind: 'create' };
@@ -193,7 +194,9 @@ export interface DocGroup {
 
 export function groupDocs(docs: Doc[], query: string): DocGroup[] {
   const unique = [...new Map(docs.map((doc) => [doc.path, doc])).values()];
-  const plans = new Map(unique.filter((doc) => doc.kind === 'plan').map((doc) => [doc.name, doc]));
+  const plans = new Map(
+    unique.filter((doc) => doc.kind === 'plan').map((doc) => [`${doc.repo ?? ''}\0${doc.name}`, doc]),
+  );
   const parents = new Map(unique.map((doc) => [doc.path, doc.path]));
   const root = (id: string): string => {
     let r = id;
@@ -208,7 +211,7 @@ export function groupDocs(docs: Doc[], query: string): DocGroup[] {
   for (const spec of unique) {
     if (spec.kind !== 'spec') continue;
     for (const name of spec.plans ?? []) {
-      const plan = plans.get(name);
+      const plan = plans.get(`${spec.repo ?? ''}\0${name}`);
       if (plan) parents.set(root(spec.path), root(plan.path));
     }
   }

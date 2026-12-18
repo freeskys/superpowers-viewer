@@ -353,3 +353,43 @@ test('watchDocs keeps watching after the docs folder is deleted and recreated (g
     w.stop();
   }
 });
+
+test('loads immediate repositories and keeps identical document links separate', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spview-multi-'));
+  for (const repo of ['one', 'two']) {
+    for (const kind of ['plans', 'specs']) {
+      const dir = path.join(root, repo, 'docs/superpowers', kind);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, kind === 'plans' ? 'feature.md' : 'feature-design.md'), `# ${kind}\n`);
+    }
+  }
+  fs.mkdirSync(path.join(root, 'nested', 'inner', 'docs/superpowers/plans'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'nested', 'inner', 'docs/superpowers/plans/hidden.md'), '# Hidden\n');
+  fs.symlinkSync(path.join(root, 'one'), path.join(root, 'alias'));
+  const docs = loadDocs(root);
+  assert.equal(docs.length, 4);
+  assert.ok(docs.every((d) => /^\[(one|two)\] /.test(d.title)));
+  assert.equal(groupDocs(docs, '').length, 2);
+  for (const spec of docs.filter((d) => d.kind === 'spec')) {
+    const action = primaryAction(spec, docs);
+    assert.equal(action?.kind, 'open');
+    if (action?.kind === 'open') assert.equal(action.plan.repo, spec.repo);
+  }
+});
+
+test('watches documents in a child added after startup', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spview-multi-watch-'));
+  const w = await watched(root);
+  try {
+    const file = path.join(root, 'repo/docs/superpowers/plans/feature.md');
+    await changes(w.hits, () => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '# Feature\n');
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await changes(w.hits, () => fs.writeFileSync(file, '# Updated\n'));
+    assert.equal(loadDocs(root)[0].title, '[repo] Updated');
+  } finally {
+    w.stop();
+  }
+});

@@ -175,3 +175,20 @@ test('GET /api/events pushes a change when a doc is written', async (t) => {
   });
   assert.match(got, /data: change\n\n/);
 });
+
+test('multi-repository API lists and opens only child documents', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spview-multi-web-'));
+  const rel = 'repo/docs/superpowers/plans/feature.md';
+  fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+  fs.writeFileSync(path.join(root, rel), '# Feature\n');
+  const opened: string[] = [];
+  const { server, url } = await serve(root, { port: 0, webDir: webDir(), opener: (file) => opened.push(file) });
+  t.after(() => server.close());
+  const data = JSON.parse((await get(url, '/api/docs')).body);
+  assert.equal(data.docs[0].title, '[repo] Feature');
+  assert.equal(data.docs[0].path, rel);
+  const headers = { 'content-type': 'application/json', origin: url.slice(0, -1) };
+  assert.equal(await post(url, JSON.stringify({ path: rel }), headers), 204);
+  assert.deepEqual(opened, [path.join(root, rel)]);
+  assert.equal(await post(url, JSON.stringify({ path: '../outside.md' }), headers), 404);
+});

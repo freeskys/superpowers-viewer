@@ -63,6 +63,8 @@ superpowers-viewer/
                                    └──▶ TSV on stdout (not a TTY)
 ```
 
+When the root has no `docs/superpowers`, `loadDocs` reads immediate non-symlink child directories and prefixes titles with their folder names; repository identity keeps links and actions separate. `watchDocs` polls for child changes and watches each child’s Superpowers directory.
+
 Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the package writes to the repository.
 
 ## 3. Core Components
@@ -169,7 +171,7 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 - Project name: superpowers-viewer (`spview`)
 - Repository URL: https://github.com/freeskys/superpowers-viewer
 - Primary contact/team: the repository owner
-- Date of last update: 2026-12-06
+- Date of last update: 2026-12-18
 
 ## 11. Glossary / Acronyms
 
