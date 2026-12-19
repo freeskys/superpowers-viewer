@@ -670,9 +670,9 @@ export function App() {
 
   // Follow relative links between plans and specs inside the viewer.
   const openLink = useCallback(
-    (href: string) => {
+    (href: string, repo: string | undefined) => {
       const base = href.split('#')[0].split('/').pop();
-      const target = docs.find((d) => d.name === base);
+      const target = docs.find((d) => d.name === base && d.repo === repo);
       if (!target) return false;
       setQuery('');
       setView('list');
@@ -810,7 +810,7 @@ function MarkdownPre({ node, children, ...props }: ComponentPropsWithoutRef<'pre
   return <pre {...props}>{children}</pre>;
 }
 
-function DocBody({ doc, openLink }: { doc: Doc; openLink: (href: string) => boolean }) {
+function DocBody({ doc, openLink }: { doc: Doc; openLink: (href: string, repo: string | undefined) => boolean }) {
   const [raw, setRaw] = useContext(RawMode);
   const toggle = (
     <div className="mb-3 flex justify-end">
@@ -850,7 +850,7 @@ function DocBody({ doc, openLink }: { doc: Doc; openLink: (href: string) => bool
                   target={external ? '_blank' : undefined}
                   rel={external ? 'noreferrer' : undefined}
                   onClick={(e) => {
-                    if (!external && /\.md(#|$)/.test(href) && openLink(href)) e.preventDefault();
+                    if (!external && /\.md(#|$)/.test(href) && openLink(href, doc.repo)) e.preventDefault();
                   }}
                 >
                   {children}
@@ -902,7 +902,7 @@ function ListView({
   finished: boolean;
   query: string;
   select: (d: Doc) => void;
-  openLink: (href: string) => boolean;
+  openLink: (href: string, repo: string | undefined) => boolean;
   hidden: ReadonlySet<Status>;
   toggleGroup: (s: Status) => void;
   toggleAll: () => void;
@@ -1056,7 +1056,7 @@ function KanbanView({
   groups: DocGroup[];
   shown: DocGroup[];
   openFull: (d: Doc) => void;
-  openLink: (href: string) => boolean;
+  openLink: (href: string, repo: string | undefined) => boolean;
   ctx: Ctx;
   focusFilter: () => void;
 }) {

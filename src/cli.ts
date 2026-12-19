@@ -7,7 +7,8 @@ import { serve } from './web.js';
 
 const USAGE = `Usage: spview [repo-dir] [--tui | --web [--port <n>]]
 
-Browse Superpowers plans and specs in docs/superpowers/{plans,specs}.
+Browse Superpowers plans and specs in docs/superpowers/{plans,specs},
+or in immediate child repositories.
 
   --tui         Terminal viewer (default)
   --web         Serve a web viewer on http://127.0.0.1 (default port 4747)
@@ -51,7 +52,9 @@ if (port !== undefined && !values.web) fail('--port only applies to --web');
 const root = path.resolve(positionals[0] ?? '.');
 const docs = loadDocs(root);
 if (!docs.length) {
-  console.error(`No Markdown docs found in ${path.join(root, 'docs', 'superpowers', '{plans,specs}')}`);
+  console.error(
+    `No Markdown docs found in ${path.join(root, 'docs', 'superpowers', '{plans,specs}')} or immediate child repositories`,
+  );
   process.exit(1);
 }
 

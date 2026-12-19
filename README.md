@@ -44,6 +44,8 @@ spview | cat                        # plain list for scripts: status, kind, path
 NO_COLOR=1 spview                   # without colours
 ```
 
+Run `spview` in a parent folder such as `~/Github` to browse documents in its immediate child folders. Titles are prefixed with the child folder name, for example `[my-repo] Plan`. If the current folder has its own `docs/superpowers`, only that repository is shown.
+
 Getting `EACCES` on install? Don't use `sudo`; install Node with [nvm](https://github.com/nvm-sh/nvm) or follow [npm's fix](https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally).
 
 Or paste this into your coding agent:
