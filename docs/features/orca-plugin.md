@@ -1,0 +1,32 @@
+# Orca plugin
+
+<!-- rstack:commit -->
+> In progress: decisions and open points so far.
+<!-- /rstack:commit -->
+
+## What it does
+
+## Decisions
+
+- 2026-12-29, user: Claude Opus plans and reviews, OpenCode executes, with the rstack skills. Why: not recorded.
+- 2026-12-29, user: the plugin may type into terminals (terminal:send). Why: OpenCode does not reliably submit a prompt given at launch.
+- 2026-12-29, agent: the minimum Orca version is 1.4.260. Why: agents.list needs its workspaceId parameter to read a workspace that is not focused.
+- 2026-12-29, agent: an OpenCode prompt that was not sent before a plugin restart is never sent later. Why: it could be typed twice.
+
+## Known bugs
+
+<!-- rstack:known-bugs -->
+
+<!-- /rstack:known-bugs -->
+
+## Your checklist
+
+<!-- rstack:checklists -->
+
+<!-- /rstack:checklists -->
+
+- [ ] Run the live check of Task 6 in Orca. Done when: one launch each with Claude and Codex and three with OpenCode show Working without a key press.
+
+## Not checked
+
+- The full OpenCode launch, from Start to a working agent, has not run in Orca as one sequence.
