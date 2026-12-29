@@ -1,6 +1,9 @@
+import { relative } from 'node:path';
 import { loadDocs, watchDocs } from './shared/docs.js';
-import { progress } from './shared/status.js';
-import type { DocBody, DocSummary, Run, View } from './model.js';
+import { launchPrompt, progress } from './shared/status.js';
+import { AGENTS, actionFor } from './model.js';
+import type { AgentId, DocBody, DocSummary, Run, View } from './model.js';
+import type { Doc } from './shared/status.js';
 
 export interface PlansHost {
   call(method: string, params?: object): Promise<unknown>;
@@ -52,6 +55,28 @@ interface WorkspaceRow {
 type Lookup =
   { state: 'none' } | { state: 'remote'; name: string } | { state: 'ready'; context: Context; workspace: WorkspaceRow };
 
+interface AgentRow {
+  terminalId: string | null;
+  state: string;
+  stateStartedAt: number;
+}
+
+interface StoredRun {
+  agent: AgentId;
+  workspaceId: string;
+  terminalId: string | null;
+  startedAt: number;
+  seen: boolean;
+}
+
+type StoredRuns = Record<string, StoredRun>;
+
+const DONE_SETTLE_MS = 10_000;
+const START_TIMEOUT_MS = 30_000;
+const MISSING_TIMEOUT_MS = 60_000;
+const OPENCODE_DELAY_MS = 5_000;
+const AGENT_POLL_MS = 1_000;
+
 function isRemote(row: WorkspaceRow): boolean {
   return (row.hostId !== null && row.hostId !== 'local') || /^(\\\\|\/\/)/.test(row.path);
 }
@@ -67,14 +92,116 @@ async function resolve(host: PlansHost): Promise<Lookup> {
   return { state: 'ready', context, workspace };
 }
 
+function isAgent(value: unknown): value is AgentId {
+  return typeof value === 'string' && AGENTS.some((agent) => agent.id === value);
+}
+
+function readAgent(value: unknown): AgentId {
+  return isAgent(value) ? value : AGENTS[0].id;
+}
+
+function readRuns(value: unknown): StoredRuns {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const runs: StoredRuns = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (!key || !raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const run = raw as Record<string, unknown>;
+    if (!isAgent(run.agent)) continue;
+    if (typeof run.workspaceId !== 'string') continue;
+    if (run.terminalId !== null && typeof run.terminalId !== 'string') continue;
+    if (typeof run.startedAt !== 'number' || !Number.isFinite(run.startedAt)) continue;
+    if (typeof run.seen !== 'boolean') continue;
+    runs[key] = {
+      agent: run.agent,
+      workspaceId: run.workspaceId,
+      terminalId: run.terminalId,
+      startedAt: run.startedAt,
+      seen: run.seen,
+    };
+  }
+  return runs;
+}
+
+async function listAgents(host: PlansHost, workspaceId: string): Promise<AgentRow[]> {
+  const result = (await host.call('agents.list', { workspaceId })) as { agents?: unknown } | null;
+  return Array.isArray(result?.agents) ? (result.agents as AgentRow[]) : [];
+}
+
+function settleRun(run: StoredRun, row: AgentRow | undefined, now: number): Run['state'] | null {
+  if (!row) {
+    if (run.seen || now - run.startedAt > MISSING_TIMEOUT_MS) return null;
+    return 'starting';
+  }
+  if (row.state === 'working') {
+    run.seen = true;
+    return 'working';
+  }
+  if (row.state === 'blocked' || row.state === 'waiting') {
+    run.seen = true;
+    return 'needs-you';
+  }
+  if (row.state === 'done') {
+    if (run.seen) return now - row.stateStartedAt > DONE_SETTLE_MS ? 'idle' : 'working';
+    return now - run.startedAt > START_TIMEOUT_MS ? 'not-started' : 'starting';
+  }
+  if (run.seen || now - run.startedAt > MISSING_TIMEOUT_MS) return null;
+  return 'starting';
+}
+
+async function workspaceFor(host: PlansHost, workspaceId: string): Promise<WorkspaceRow> {
+  const found = await resolve(host);
+  if (found.state !== 'ready')
+    throw new PlansError(
+      'conflict',
+      found.state === 'remote' ? 'Remote workspaces are not supported yet.' : 'No focused workspace.',
+    );
+  if (found.workspace.id !== workspaceId) throw new PlansError('conflict', 'The focused workspace changed.');
+  return found.workspace;
+}
+
+function findDoc(workspace: WorkspaceRow, docPath: string): { doc: Doc; docs: Doc[] } {
+  const docs = loadDocs(workspace.path);
+  const doc = docs.find((d) => d.path === docPath);
+  if (!doc) throw new PlansError('invalid_params', 'That document is not listed in this workspace.');
+  return { doc, docs };
+}
+
+function runnable(doc: Doc, docs: Doc[]): boolean {
+  const summaries: DocSummary[] = docs.map((d) => ({ ...d, body: '', steps: progress(d.body) }));
+  const summary = summaries.find((d) => d.path === doc.path);
+  if (!summary) return false;
+  const action = actionFor(summary, summaries);
+  return action?.kind === 'execute' || action?.kind === 'create';
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function createPlans(host: PlansHost): {
   view(): Promise<View>;
   body(workspaceId: string, path: string): Promise<DocBody>;
+  prompt(workspaceId: string, path: string): Promise<{ prompt: string; agent: AgentId }>;
+  launch(workspaceId: string, path: string, agent: string): Promise<{ terminalId: string }>;
+  openInEditor(workspaceId: string, path: string): Promise<void>;
+  showTerminal(path: string): Promise<void>;
+  agentChanged(terminalId: string | undefined, state: string): Promise<void>;
   dispose(): void;
 } {
   let watched: string | null = null;
   let stop: (() => void) | null = null;
   let request = 0; // only the latest view() or dispose() may touch the watcher
+  let alive = true;
+  const pending = new Set<string>();
+  const activeIds = new Set<string>(); // active terminal ids not yet matched to a run
+  let runs: StoredRuns | null = null;
+  let dirty = false;
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = chain.then(fn);
+    chain = next.catch(() => undefined);
+    return next;
+  };
   const watch = (root: string) => {
     if (watched === root) return;
     stop?.();
@@ -85,6 +212,73 @@ export function createPlans(host: PlansHost): {
     stop?.();
     stop = null;
     watched = null;
+  };
+  const applyActive = () => {
+    if (!runs) return;
+    for (const id of activeIds)
+      for (const run of Object.values(runs)) if (run.terminalId === id && !run.seen) run.seen = dirty = true;
+    if (pending.size === 0) activeIds.clear();
+  };
+  const load = async (): Promise<StoredRuns> => {
+    if (runs) return runs;
+    runs = readRuns(await host.get('runs'));
+    applyActive();
+    return runs;
+  };
+  const save = async (): Promise<boolean> => {
+    if (!runs || !dirty) return true;
+    const ok = await host
+      .set('runs', structuredClone(runs))
+      .then(() => true)
+      .catch(() => false);
+    dirty = !ok;
+    return ok;
+  };
+  const begin = async (): Promise<StoredRuns> => {
+    await save();
+    return load();
+  };
+  const deliverOpencode = async (
+    workspaceId: string,
+    terminalId: string,
+    prompt: string,
+    startedAt: number,
+  ): Promise<void> => {
+    const deadline = startedAt + START_TIMEOUT_MS;
+    try {
+      while (alive && host.now() < deadline) {
+        let agents: AgentRow[] | null = null;
+        try {
+          agents = await listAgents(host, workspaceId);
+        } catch {
+          // A listing failure is retried until the deadline.
+        }
+        if (!alive || host.now() >= deadline) return;
+        const row = agents?.find((agent) => agent.terminalId === terminalId);
+        if (row?.state === 'done') {
+          await host.wait(OPENCODE_DELAY_MS);
+          if (!alive) return;
+          let after: AgentRow[] | null = null;
+          try {
+            after = await listAgents(host, workspaceId);
+          } catch {
+            return;
+          }
+          if (!alive) return;
+          const still = after.find((agent) => agent.terminalId === terminalId);
+          if (still?.state !== 'done') return;
+          try {
+            await host.call('terminal.sendText', { terminalId, text: prompt, enter: true });
+          } catch {
+            // One attempt only; the prompt is never resent.
+          }
+          return;
+        }
+        await host.wait(AGENT_POLL_MS);
+      }
+    } catch {
+      // Prompt delivery stops quietly if a host call is aborted.
+    }
   };
 
   return {
@@ -103,30 +297,159 @@ export function createPlans(host: PlansHost): {
         body: '',
         steps: progress(doc.body),
       }));
-      const runs: Record<string, Run> = {};
+      const visible: Record<string, Run> = {};
+      await serial(async () => {
+        const map = await begin();
+        const mineRuns = Object.keys(map).filter((docPath) => map[docPath].workspaceId === workspace.id);
+        if (mineRuns.length) {
+          const agents = await listAgents(host, workspace.id);
+          const now = host.now();
+          for (const docPath of mineRuns) {
+            const run = map[docPath];
+            const row = run.terminalId === null ? undefined : agents.find((a) => a.terminalId === run.terminalId);
+            const before = run.seen;
+            const state = settleRun(run, row, now);
+            if (state === null) {
+              delete map[docPath];
+              dirty = true;
+            } else {
+              if (run.seen !== before) dirty = true;
+              visible[docPath] = { agent: run.agent, state, terminalId: run.terminalId };
+            }
+          }
+        }
+        await save();
+      });
       return {
         state: 'ready',
         workspace: { id: workspace.id, name: workspace.name, branch: workspace.branch ?? context.branch },
         docs,
-        runs,
+        runs: visible,
       };
     },
 
     async body(workspaceId, path) {
-      const found = await resolve(host);
-      if (found.state !== 'ready')
-        throw new PlansError(
-          'conflict',
-          found.state === 'remote' ? 'Remote workspaces are not supported yet.' : 'No focused workspace.',
-        );
-      if (found.workspace.id !== workspaceId) throw new PlansError('conflict', 'The focused workspace changed.');
-      const doc = loadDocs(found.workspace.path).find((d) => d.path === path);
-      if (!doc) throw new PlansError('invalid_params', 'That document is not listed in this workspace.');
-      return clip(doc.body);
+      const workspace = await workspaceFor(host, workspaceId);
+      return clip(findDoc(workspace, path).doc.body);
+    },
+
+    async prompt(workspaceId, path) {
+      const workspace = await workspaceFor(host, workspaceId);
+      const { doc, docs } = findDoc(workspace, path);
+      if (!runnable(doc, docs)) throw new PlansError('invalid_params', 'That document has nothing to run.');
+      return {
+        prompt: launchPrompt(doc, relative(workspace.path, doc.path), doc.path),
+        agent: readAgent(await host.get('agent')),
+      };
+    },
+
+    async launch(workspaceId, path, agent) {
+      if (pending.has(path)) throw new PlansError('conflict', 'A launch for this document is already in progress.');
+      pending.add(path);
+      try {
+        if (!isAgent(agent)) throw new PlansError('invalid_params', 'Unknown agent.');
+        const workspace = await workspaceFor(host, workspaceId);
+        const { doc, docs } = findDoc(workspace, path);
+        if (!runnable(doc, docs)) throw new PlansError('invalid_params', 'That document has nothing to run.');
+        const text = launchPrompt(doc, relative(workspace.path, doc.path), doc.path);
+        let run: StoredRun = { agent, workspaceId, terminalId: null, startedAt: 0, seen: false };
+        await serial(async () => {
+          const map = await begin();
+          const existing = map[path];
+          let prior: StoredRun | null = null;
+          if (existing) {
+            const agents = existing.terminalId === null ? [] : await listAgents(host, existing.workspaceId);
+            const row =
+              existing.terminalId === null ? undefined : agents.find((c) => c.terminalId === existing.terminalId);
+            const before = existing.seen;
+            const state = settleRun(existing, row, host.now());
+            if (existing.seen !== before) dirty = true;
+            if (state === null) {
+              delete map[path];
+              dirty = true;
+            } else if (state !== 'idle') {
+              throw new PlansError('conflict', 'This document already has an agent starting or running.');
+            } else {
+              prior = existing;
+            }
+          }
+          run = { agent, workspaceId, terminalId: null, startedAt: host.now(), seen: false };
+          map[path] = run;
+          dirty = true;
+          await host.set('agent', agent).catch(() => {}); // agent choice is best-effort
+          if (!(await save())) {
+            if (prior) map[path] = prior;
+            else delete map[path];
+            dirty = true;
+            throw new PlansError('action_failed', 'Could not save the launch.');
+          }
+        });
+        let terminalId: string;
+        try {
+          const params = agent === 'opencode' ? { workspaceId, agent } : { workspaceId, agent, prompt: text };
+          const result = (await host.call('agent.launch', params)) as { terminalId?: unknown } | null;
+          if (typeof result?.terminalId !== 'string') throw new Error('The agent did not return a terminal.');
+          terminalId = result.terminalId;
+        } catch (error) {
+          await serial(async () => {
+            const map = await begin();
+            const current = map[path];
+            if (current && current.startedAt === run.startedAt && current.terminalId === null) {
+              delete map[path];
+              dirty = true;
+            }
+            await save();
+          });
+          throw new PlansError('action_failed', errorText(error));
+        }
+        await serial(async () => {
+          const map = await begin();
+          map[path] = { ...(map[path] ?? run), terminalId };
+          dirty = true;
+          applyActive();
+          await save();
+        });
+        if (agent === 'opencode') void deliverOpencode(workspaceId, terminalId, text, run.startedAt);
+        return { terminalId };
+      } finally {
+        pending.delete(path);
+        if (pending.size === 0 && runs) activeIds.clear();
+      }
+    },
+
+    async openInEditor(workspaceId, path) {
+      const workspace = await workspaceFor(host, workspaceId);
+      const { doc } = findDoc(workspace, path);
+      await host.call('editor.open', { workspaceId: workspace.id, path: relative(workspace.path, doc.path) });
+    },
+
+    async showTerminal(path) {
+      const run = await serial(async () => {
+        const map = await begin();
+        await save();
+        return map[path];
+      });
+      if (!run) throw new PlansError('invalid_params', 'No terminal is recorded for that document.');
+      if (!run.terminalId) throw new PlansError('conflict', 'The agent terminal is not ready yet.');
+      await host.call('terminal.focus', { terminalId: run.terminalId });
+    },
+
+    async agentChanged(terminalId, state) {
+      const active = state === 'working' || state === 'blocked' || state === 'waiting';
+      await serial(async () => {
+        if (terminalId && active && (!runs || pending.size > 0)) activeIds.add(terminalId);
+        await begin();
+        if (terminalId && active) {
+          activeIds.add(terminalId);
+          applyActive();
+        }
+        await save();
+      });
     },
 
     dispose() {
       request++;
+      alive = false;
       unwatch();
     },
   };

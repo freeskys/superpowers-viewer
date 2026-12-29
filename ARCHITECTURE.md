@@ -30,12 +30,12 @@ superpowers-viewer/
 ├── orca-plugin/            # Orca plugin folder (installed alone, so it cannot import ../src)
 │   └── src/
 │       ├── model.ts        # Orca types, AGENTS list and actionFor (`primaryAction` wrapper); no Node APIs
-│       ├── plans.ts        # Workspace lookup, doc summaries/bodies, clip; no Orca imports
+│       ├── plans.ts        # Workspace lookup, doc summaries/bodies/clip, prompt and launch guard; no Orca imports
 │       └── shared/         # Generated copies of src/docs.ts and src/status.ts (`npm run sync:orca`)
 ├── test/                   # node:test suites, run against compiled dist/test
 │   ├── fixture.ts          # makeRepo(): temp repo with one doc per status
 │   ├── docs.test.ts        # status parsing, sorting, prompts
-│   ├── orca-plugin.test.ts # checks shared copies match, plus plans.ts view/body/clip and actionFor
+│   ├── orca-plugin.test.ts # checks shared copies match, plus plans.ts view/body/prompt/launch/runs and actionFor
 │   ├── tui.test.ts         # drives run() through a fake IO: keys, mouse, menus, selection, watching
 │   ├── web.test.ts         # API, static serving, security checks, SSE, port fallback
 │   └── cli.test.ts         # flag validation and piped TSV output
@@ -116,22 +116,27 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 
 ### 3.5. Orca plugin core: `orca-plugin/src/model.ts` and `plans.ts`
 
-- `createPlans(host)` resolves the focused workspace from `workspace.readContext` and `workspace.list`: no focused workspace is `none`, a non-`local` `hostId` or UNC path is `remote`, else `ready` with `DocSummary[]` (bodies stripped, `steps` from `progress`) and empty `runs`.
-- It keeps one `watchDocs` on the focused workspace path, replacing it only when the path changes, and reports writes through `host.changed()`; only the latest `view()` request or `dispose()` may start or stop it.
-- `body(workspaceId, path)` accepts only a path in the current `loadDocs` result for the same focused workspace (`conflict` for a stale workspace, `invalid_params` otherwise); `clip` cuts documents over `MARKDOWN_LIMIT` (64 KiB) at a character and line boundary and sets `truncated`.
+- `createPlans(host)` resolves the focused workspace from `workspace.readContext` and `workspace.list`: no focused workspace is `none`, a non-`local` `hostId` or UNC path is `remote`, else `ready` with `DocSummary[]` (bodies stripped, `steps` from `progress`) and `runs`.
+- It keeps one `watchDocs` on the focused workspace path, replacing it only when the path changes, and reports writes through `host.changed()`; only the latest `view()` request or `dispose()` may start or stop it. `dispose()` also stops background prompt delivery.
+- `body`, `prompt`, `launch` and `openInEditor` accept only a path in the current `loadDocs` result for the same focused workspace (`conflict` for a stale workspace, `invalid_params` otherwise). `prompt` returns `launchPrompt` text and the last chosen agent; `openInEditor` passes `editor.open` a workspace-relative path; `showTerminal` focuses the run's terminal.
+- Runs live in one in-memory map for the worker's lifetime, loaded once from storage on first use inside `serial` (a failed read fails the operation and is retried next time; never treated as empty or written before loading); storage is a copy for the next worker. Every change marks the map dirty; `save()` writes a snapshot and clears dirty, failure keeps dirty, and every later serial operation (including `agentChanged` in any state) first retries a dirty save. A failed save never throws or undoes memory.
+- `launch(workspaceId, path, agent)` accepts only `claude`, `codex` or `opencode`, and only documents whose `actionFor` is execute or create. It adds the path to an in-memory pending set before awaiting and records the reservation in memory, which must reach storage before `agent.launch` (a failed save restores/removes the reservation and rejects with `action_failed`; the agent choice write stays best-effort). If `agent.launch` rejects, the reservation is removed in memory and the host's own error is always returned as `action_failed`. Claude and Codex get the prompt in `agent.launch`; OpenCode launches without one, polls `agents.list({ workspaceId })` until its terminal is listed as `done` within 30 s (listing failures are retried; a listing returning after the deadline is ignored), waits 5 s more, lists again, and calls `terminal.sendText` once only if that terminal is still `done` (never resent; stopped by `dispose()`).
+- `view()` and `launch()` settle the same map against `agents.list({ workspaceId })`: `working` → working and seen; `blocked`/`waiting` → needs-you and seen; seen `done` → working until 10 s after `stateStartedAt`, then idle; unseen `done` → starting until 30 s after `startedAt`, then not-started; missing → drop if seen or after 60 s, else starting. Only `idle` runs may be replaced by a new launch; any other state returns `conflict`, and launch checks existing runs in the run's own workspace. `agentChanged` marks matching runs seen for active states, and active terminal ids that match no run are remembered while a launch is pending or the map is unloaded, applied when the id becomes known or the map loads, and cleared when neither holds. A restarted worker neither stores nor resends an OpenCode prompt.
+- `clip` cuts documents over `MARKDOWN_LIMIT` (64 KiB) at a character and line boundary and sets `truncated`.
 - `actionFor` wraps `primaryAction` and returns `null` for a done plan. `model.ts` imports only pure `status.ts`, so the panel can use it.
 
 ## 4. Data Stores
 
 - **Markdown files** in `docs/superpowers/plans/` and `docs/superpowers/specs/` (top level, `*.md`): the only source of truth. No database, no cache.
 - **Browser `localStorage`** (web only): `spview-view`, `spview-theme`, `spview-collapsed`, `spview-raw` (raw Markdown instead of preview). UI preferences only.
+- **Orca plugin storage** (`storage:own`): `agent` (last chosen `claude`, `codex` or `opencode`) and `runs` (`Record<absolute doc path, { agent, workspaceId, terminalId, startedAt, seen }>`), holding the double-launch guard across worker restarts. Malformed values are ignored; the worker keeps runs in memory and writes storage copies, retrying failed saves on later operations. OpenCode prompts are not stored.
 
 ## 5. External Integrations / APIs
 
 - **Superpowers skills** (not an API): spview reads the docs they produce and writes prompts that invoke them. Recheck the prompt wording when Superpowers changes how it tracks progress.
 - **System clipboard**: `pbcopy`, `clip`, `wl-copy`, `xclip`, `xsel`, else OSC 52 (TUI); `navigator.clipboard` (web).
 - **Editors**: `$VISUAL` / `$EDITOR` (TUI), the OS default app (web).
-- No network calls.
+- **Orca host API** (Orca plugin worker): `workspace.readContext`, `workspace.list`, `agents.list` with `{ workspaceId }` (host API 1.10, Orca 1.4.260), `agent.launch`, `terminal.sendText`, `terminal.focus`, `editor.open` and plugin storage (`agent`, `runs`); `plans.ts` reaches it only through `PlansHost`. No network calls.
 
 ## 6. Deployment & Infrastructure
 
@@ -150,7 +155,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 - **Static files**: traversal → 403, bad URL encoding → 400, `nosniff` and `no-store` headers.
 - **Mermaid** renders in strict mode with protected security settings. The renderer frame’s content security policy blocks external resources during layout. The preview displays the result as a static SVG image.
 - **Editor launch** passes the file through `$SPVIEW_FILE`, never interpolated into the shell command.
-- **Orca plugin**: `plans.ts` reads only the focused workspace's listed docs and never writes to them; `body` rejects stale workspace ids and unlisted paths.
+- **Orca plugin**: `plans.ts` reads only the focused workspace's listed docs and never writes to them; `body`, `prompt`, `launch` and `openInEditor` reject stale workspace ids and unlisted paths; `launch` accepts only listed agents and runnable documents, and a pending path set plus persisted (or memory-held) run record block double launches across focus changes and storage failures.
 
 ## 8. Development & Testing Environment
 
@@ -182,6 +187,7 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 - Mermaid diagrams display as static images. Diagram resources hosted elsewhere are blocked.
 - `/api/open` is refused under `npm run dev:web`, because the page origin is the Vite server.
 - Orca panel document bodies cut at 64 KiB (character and line boundary) and report `truncated`.
+- Orca plugin OpenCode prompt delivery waits 5 s after the agent is listed `done`, then sends only if it is still `done`, and gives up if it is not listed within 30 s; a slower start needs the user or a manual prompt. An unseen missing agent run also holds the launch guard for 60 s.
 
 ## 10. Project Identification
 
