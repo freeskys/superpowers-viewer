@@ -41,6 +41,7 @@ interface Group {
 }
 
 interface Confirm {
+  id: number;
   kind: 'execute' | 'create';
   path: string;
   workspaceId: string;
@@ -51,6 +52,7 @@ interface Confirm {
 interface Started {
   path: string;
   agent: AgentId;
+  terminalId: string;
 }
 
 const filter = atom('');
@@ -62,7 +64,7 @@ const loaded = atom<(DocBody & { path: string }) | null>(null);
 const bodyError = atom<string | null>(null);
 const confirm = atom<Confirm | null>(null);
 const agentChoice = atom<AgentId>('claude');
-const launching = atom(false);
+const launching = atom<number | null>(null);
 const launchError = atom<string | null>(null);
 const prompting = atom(false);
 const started = atom<Started | null>(null);
@@ -70,6 +72,7 @@ const actionError = atom<string | null>(null);
 
 let viewTicket = 0; // only the latest plans.view answer may update the panel
 let bodyTicket = 0; // only the latest plans.body answer may update the panel
+let confirmTicket = 0;
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -99,21 +102,28 @@ function kindsLabel(docs: DocSummary[]): string {
   return hasPlan ? 'Plan' : 'Spec';
 }
 
-function activeRun(runs: Record<string, Run>, docs: DocSummary[]): Run | undefined {
-  const ordered = [...docs].sort((a, b) => Number(b.kind === 'plan') - Number(a.kind === 'plan'));
-  for (const doc of ordered) {
+const RUN_PRIORITY: Run['state'][] = ['needs-you', 'not-started', 'starting', 'working'];
+
+function activeLabel(runs: Record<string, Run>, docs: DocSummary[]): string | null {
+  let label: string | null = null;
+  let rank = RUN_PRIORITY.length;
+  for (const doc of docs) {
     const run = runs[doc.path];
-    if (run && run.state !== 'idle') return run;
+    if (!run) continue;
+    const index = RUN_PRIORITY.indexOf(run.state);
+    if (index !== -1 && index < rank) {
+      rank = index;
+      label = runLabel(run.state);
+    }
   }
-  return undefined;
+  return label;
 }
 
 function meta(docs: DocSummary[], runs: Record<string, Run>): string {
   const parts = [kindsLabel(docs)];
   const plan = docs.find((doc) => doc.kind === 'plan');
   if (plan && plan.steps.total > 0) parts.push(`${plan.steps.done}/${plan.steps.total} steps`);
-  const run = activeRun(runs, docs);
-  const label = run ? runLabel(run.state) : null;
+  const label = activeLabel(runs, docs);
   if (label) parts.push(label);
   return parts.join(' · ');
 }
@@ -178,7 +188,8 @@ async function loadBody(workspaceId: string, path: string): Promise<void> {
     set(loaded, { ...answer, path });
   } catch (error) {
     if (ticket !== bodyTicket || read(openPath) !== path) return;
-    set(bodyError, errorText(error));
+    const shown = read(loaded);
+    if (!shown || shown.path !== path) set(bodyError, errorText(error));
   }
 }
 
@@ -217,6 +228,7 @@ async function openConfirm(doc: DocSummary, kind: 'execute' | 'create'): Promise
     set(agentChoice, answer.agent);
     set(launchError, null);
     set(confirm, {
+      id: ++confirmTicket,
       kind,
       path: doc.path,
       workspaceId,
@@ -242,52 +254,65 @@ function primary(doc: DocSummary): void {
   void openConfirm(doc, action.kind);
 }
 
+function screenKey(): string {
+  const startedView = read(started);
+  if (startedView !== null) return `started:${startedView.path}`;
+  const confirmView = read(confirm);
+  if (confirmView !== null) return `confirm:${confirmView.id}`;
+  return `document:${read(openPath) ?? ''}`;
+}
+
 async function openInEditor(doc: DocSummary): Promise<void> {
   const current = read(view);
   if (!current || current.state !== 'ready') return;
+  const screen = screenKey();
   set(actionError, null);
   try {
     await plugin.request('plans.open', { workspaceId: current.workspace.id, path: doc.path });
   } catch (error) {
-    set(actionError, errorText(error));
+    if (screenKey() === screen) set(actionError, errorText(error));
   }
 }
 
 async function showTerminal(path: string): Promise<void> {
+  const screen = screenKey();
   set(actionError, null);
   try {
     await plugin.request('plans.terminal', { path });
   } catch (error) {
-    set(actionError, errorText(error));
+    if (screenKey() === screen) set(actionError, errorText(error));
   }
 }
 
 async function startLaunch(): Promise<void> {
   const current = read(confirm);
-  if (!current || read(launching)) return;
+  if (!current || read(launching) === current.id) return;
   const agent = read(agentChoice);
-  set(launching, true);
+  set(launching, current.id);
   set(launchError, null);
+  let launched: { terminalId: string };
   try {
-    await plugin.request('plans.launch', {
+    launched = await plugin.request('plans.launch', {
       workspaceId: current.workspaceId,
       path: current.path,
       agent,
     });
-    set(launching, false);
-    const latest = read(view);
-    if (!latest || latest.state !== 'ready' || latest.workspace.id !== current.workspaceId) {
-      set(confirm, null);
-      return;
-    }
-    set(confirm, null);
-    set(agentChoice, agent);
-    set(started, { path: current.path, agent });
-    await loadView();
   } catch (error) {
-    set(launching, false);
-    if (read(confirm) !== null) set(launchError, errorText(error));
+    if (read(launching) === current.id) set(launching, null);
+    if (read(confirm)?.id === current.id) set(launchError, errorText(error));
+    return;
   }
+  if (read(launching) === current.id) set(launching, null);
+  if (read(confirm)?.id !== current.id) return;
+  const latest = read(view);
+  if (!latest || latest.state !== 'ready' || latest.workspace.id !== current.workspaceId) {
+    if (read(confirm)?.id === current.id) set(confirm, null);
+    return;
+  }
+  set(confirm, null);
+  set(agentChoice, agent);
+  set(started, { path: current.path, agent, terminalId: launched.terminalId });
+  await loadView();
 }
 
 function cancelConfirm(): void {
@@ -342,6 +367,7 @@ function BodyFailed({ message }: { message: string }) {
 
 function ListView({ current }: { current: ReadyView }) {
   const query = read(filter);
+  const filtering = query.length > 0;
   const collapsed = read(closed);
   const groups = groupList(current, query);
   const sections = new Map<Status, Group[]>();
@@ -370,16 +396,17 @@ function ListView({ current }: { current: ReadyView }) {
               <Collapsible
                 key={status}
                 title={LABELS[status]}
-                open={!collapsed.includes(status)}
-                onChange={(open) =>
+                open={filtering || !collapsed.includes(status)}
+                onChange={(open) => {
+                  if (filtering) return;
                   update(closed, (previous) =>
                     open
                       ? previous.filter((entry) => entry !== status)
                       : previous.includes(status)
                         ? previous
                         : [...previous, status],
-                  )
-                }
+                  );
+                }}
               >
                 <List label={LABELS[status]}>
                   {list.map((group) => (
@@ -429,13 +456,13 @@ function DocumentView({ current, doc }: { current: ReadyView; doc: DocSummary })
           ))}
         </Tabs>
       ) : null}
-      {error !== null ? (
-        <BodyFailed message={error} />
-      ) : body !== null && body.path === doc.path ? (
+      {body !== null && body.path === doc.path ? (
         <Stack gap="sm">
           {body.truncated ? <Callout tone="warning">{TRUNCATED}</Callout> : null}
           <Markdown content={body.text} />
         </Stack>
+      ) : error !== null ? (
+        <BodyFailed message={error} />
       ) : (
         <Spinner label="Loading document" />
       )}
@@ -456,7 +483,7 @@ function Confirmation() {
   if (!current) return null;
   const selected = read(agentChoice);
   const agent = AGENTS.find((entry) => entry.id === selected) ?? AGENTS[0];
-  const busy = read(launching);
+  const busy = read(launching) === current.id;
   const error = read(launchError);
   return (
     <Stack gap="md">
@@ -493,10 +520,12 @@ function StartedView() {
   if (!current) return null;
   const latest = read(view);
   const run = latest && latest.state === 'ready' ? latest.runs[current.path] : undefined;
-  const agentId = run?.agent ?? current.agent;
+  const matching = run?.terminalId === current.terminalId ? run : undefined;
+  const agentId = matching?.agent ?? current.agent;
   const label = AGENTS.find((entry) => entry.id === agentId)?.label ?? agentId;
   const error = read(actionError);
-  const heading = run?.state === 'not-started' ? `${label} has not started. Check its terminal.` : `${label} started`;
+  const heading =
+    matching?.state === 'not-started' ? `${label} has not started. Check its terminal.` : `${label} started`;
   return (
     <Stack gap="md">
       <Heading>{heading}</Heading>

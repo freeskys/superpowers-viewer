@@ -48,6 +48,16 @@ async function flush(): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve));
 }
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason?: unknown) => void } {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 const unmounted = new WeakSet<TestPanel>();
 
 async function unmount(view: TestPanel): Promise<void> {
@@ -384,6 +394,299 @@ test('shows Execute plan again when a run becomes idle on plans.changed', async 
   await finish(view);
 });
 
+test('keeps the open document text when a background refresh fails', async (t) => {
+  let bodyCalls = 0;
+  const host = mockHost({
+    requests: {
+      'plans.view': () => ready([alphaPlan, betaSpec]),
+      'plans.body': ({ path }) => {
+        if (path === alphaPlan.path) {
+          bodyCalls++;
+          if (bodyCalls === 1) return { text: '# Alpha Plan\n\nAlpha body words', truncated: false };
+          throw hostError('action_failed', 'body refresh failed');
+        }
+        throw hostError('action_failed', 'body load failed');
+      },
+    },
+  });
+  const view = await mounted(t, host);
+  await view.settled();
+  await view.press({ label: 'Alpha Plan' });
+  assert.ok(view.find({ text: /Alpha body words/ }));
+
+  await view.post('plans.changed', {});
+  await view.settled();
+  assert.ok(view.find({ text: /Alpha body words/ }));
+  assert.equal(view.find({ text: /body refresh failed/ }), null);
+  assert.equal(view.find({ text: 'Try again' }), null);
+
+  await view.press({ text: 'All plans' });
+  await view.press({ label: 'Beta Spec' });
+  assert.ok(view.find({ text: /body load failed/ }));
+  assert.ok(view.find({ text: 'Try again' }));
+  await finish(view);
+});
+
+test('shows every section open while filtering without changing remembered folds', async (t) => {
+  const zebra = summary({ kind: 'spec', name: 'zebra.md', title: 'Zebra Spec', status: 'done' });
+  const host = mockHost({
+    requests: {
+      'plans.view': () => ready([alphaPlan, zebra]),
+    },
+  });
+  const view = await mounted(t, host);
+  await view.settled();
+  assert.equal(view.find({ type: 'ListItem', label: 'Zebra Spec' }), null);
+
+  await view.type({ label: 'Filter' }, 'zebra', { replace: true });
+  assert.ok(view.find({ type: 'ListItem', label: 'Zebra Spec' }));
+  assert.equal(view.find({ type: 'ListItem', label: 'Alpha Plan' }), null);
+
+  await view.toggle({ type: 'Collapsible', label: 'Done' });
+  assert.ok(view.find({ type: 'ListItem', label: 'Zebra Spec' }));
+
+  await view.type({ label: 'Filter' }, '', { replace: true });
+  assert.equal(view.find({ type: 'ListItem', label: 'Zebra Spec' }), null);
+  await finish(view);
+});
+
+test('names the launched agent in the Started view while the view is stale', async (t) => {
+  const stale: Record<string, Run> = {
+    [alphaPlan.path]: { agent: 'claude', state: 'idle', terminalId: 'term-old' },
+  };
+  const launches: unknown[] = [];
+  const host = mockHost({
+    requests: {
+      'plans.view': () => ready([alphaPlan], stale),
+      'plans.body': () => ({ text: '# Alpha Plan\n\nStep one', truncated: false }),
+      'plans.prompt': () => ({ prompt: 'the prompt', agent: 'claude' }),
+      'plans.launch': (input) => {
+        launches.push(input);
+        return { terminalId: 'term-new' };
+      },
+    },
+  });
+  const view = await mounted(t, host);
+  await view.settled();
+
+  await view.press({ label: 'Alpha Plan' });
+  await view.press({ text: 'Execute plan' });
+  await view.settled();
+  await view.select({ label: 'Agent' }, 'codex');
+  await view.press({ text: 'Start Codex' });
+  await view.settled();
+  assert.equal(launches.length, 1);
+  assert.ok(view.find({ text: 'Codex started' }));
+  assert.equal(view.find({ text: 'Claude started' }), null);
+  await finish(view);
+});
+
+async function openSecondWorkspaceConfirm(
+  t: TestContext,
+  launch: Promise<{ terminalId: string }>,
+): Promise<{ view: TestPanel; pending: Promise<unknown>[] }> {
+  let workspace = WORKSPACE;
+  const host = mockHost({
+    requests: {
+      'plans.view': () =>
+        workspace.id === 'w1' ? ready([alphaPlan], {}, workspace) : ready([betaSpec], {}, workspace),
+      'plans.body': ({ path }) => ({
+        text: path === alphaPlan.path ? '# Alpha Plan\n\nStep one' : '# Beta Spec\n\nBeta body',
+        truncated: false,
+      }),
+      'plans.prompt': ({ path }) => ({ prompt: `prompt ${path}`, agent: 'claude' }),
+      'plans.launch': () => launch,
+    },
+  });
+  const view = await mounted(t, host);
+  await view.settled();
+  await view.press({ label: 'Alpha Plan' });
+  await view.press({ text: 'Execute plan' });
+  await view.settled();
+  const pending: Promise<unknown>[] = [view.press({ text: 'Start Claude' })];
+  await flush();
+
+  workspace = { id: 'w2', name: 'Other Repo', branch: 'dev' };
+  pending.push(view.post('plans.changed', {}));
+  await flush();
+  await flush();
+  assert.ok(view.find({ text: 'Other Repo' }));
+  pending.push(view.press({ label: 'Beta Spec' }));
+  await flush();
+  pending.push(view.press({ text: 'Create plan' }));
+  for (let i = 0; i < 5; i++) await flush();
+  assert.ok(view.find({ text: 'Create a plan from this spec?' }));
+  return { view, pending };
+}
+
+test('ignores a launch error from a confirmation no longer on screen', async (t) => {
+  const launch = deferred<{ terminalId: string }>();
+  const { view, pending } = await openSecondWorkspaceConfirm(t, launch.promise);
+
+  launch.reject(hostError('action_failed', 'w1 launch failed'));
+  await Promise.allSettled(pending);
+  await view.settled();
+  assert.ok(view.find({ text: 'Create a plan from this spec?' }));
+  assert.equal(view.find({ text: /w1 launch failed/ }), null);
+  const start = view.find({ text: 'Start Claude' });
+  assert.ok(start);
+  assert.equal(start.disabled, false);
+  await finish(view);
+});
+
+test('ignores a launch success from a confirmation no longer on screen', async (t) => {
+  const launch = deferred<{ terminalId: string }>();
+  const { view, pending } = await openSecondWorkspaceConfirm(t, launch.promise);
+
+  launch.resolve({ terminalId: 'term-w1' });
+  await Promise.allSettled(pending);
+  await view.settled();
+  assert.ok(view.find({ text: 'Create a plan from this spec?' }));
+  assert.equal(view.find({ text: 'Claude started' }), null);
+  assert.equal(view.find({ text: 'Show terminal' }), null);
+  const start = view.find({ text: 'Start Claude' });
+  assert.ok(start);
+  assert.equal(start.disabled, false);
+  await finish(view);
+});
+
+test('does not mark a new confirmation busy because of an older launch', async (t) => {
+  const launch = deferred<{ terminalId: string }>();
+  const { view, pending } = await openSecondWorkspaceConfirm(t, launch.promise);
+
+  const start = view.find({ text: 'Start Claude' });
+  assert.ok(start);
+  assert.equal(start.disabled, false);
+  launch.resolve({ terminalId: 'term-w1' });
+  await Promise.allSettled(pending);
+  await finish(view);
+});
+
+test('shows action errors only on the screen and document that asked', async (t) => {
+  {
+    const open = deferred<{ ok: true }>();
+    let openCalls = 0;
+    const host = mockHost({
+      requests: {
+        'plans.view': () => ready([alphaPlan, betaSpec]),
+        'plans.body': ({ path }) => ({
+          text: path === alphaPlan.path ? '# Alpha Plan\n\nAlpha body' : '# Beta Spec\n\nBeta body',
+          truncated: false,
+        }),
+        'plans.open': () => {
+          openCalls++;
+          return open.promise;
+        },
+      },
+    });
+    const view = await mounted(t, host);
+    await view.settled();
+    await view.press({ label: 'Alpha Plan' });
+    const pressing = view.press({ text: 'Open in editor' });
+    await flush();
+    assert.equal(openCalls, 1);
+    const leaving = view.press({ text: 'All plans' });
+    await flush();
+    const opening = view.press({ label: 'Beta Spec' });
+    await flush();
+    assert.ok(view.find({ text: /Beta body/ }));
+
+    open.reject(hostError('action_failed', 'editor late error'));
+    await Promise.allSettled([pressing, leaving, opening]);
+    await view.settled();
+    assert.ok(view.find({ text: /Beta body/ }));
+    assert.equal(view.find({ text: /editor late error/ }), null);
+    await finish(view);
+  }
+  {
+    const terminal = deferred<{ ok: true }>();
+    let terminalCalls = 0;
+    const runs: Record<string, Run> = {
+      [alphaPlan.path]: { agent: 'claude', state: 'working', terminalId: 'term-1' },
+    };
+    const host = mockHost({
+      requests: {
+        'plans.view': () => ready([alphaPlan, betaSpec], runs),
+        'plans.body': ({ path }) => ({
+          text: path === alphaPlan.path ? '# Alpha Plan\n\nAlpha body' : '# Beta Spec\n\nBeta body',
+          truncated: false,
+        }),
+        'plans.terminal': () => {
+          terminalCalls++;
+          return terminal.promise;
+        },
+      },
+    });
+    const view = await mounted(t, host);
+    await view.settled();
+    await view.press({ label: 'Alpha Plan' });
+    const pressing = view.press({ text: 'Show terminal' });
+    await flush();
+    assert.equal(terminalCalls, 1);
+    const leaving = view.press({ text: 'All plans' });
+    await flush();
+    const opening = view.press({ label: 'Beta Spec' });
+    await flush();
+    assert.ok(view.find({ text: /Beta body/ }));
+
+    terminal.reject(hostError('action_failed', 'terminal late error'));
+    await Promise.allSettled([pressing, leaving, opening]);
+    await view.settled();
+    assert.ok(view.find({ text: /Beta body/ }));
+    assert.equal(view.find({ text: /terminal late error/ }), null);
+    await finish(view);
+  }
+});
+
+test('shows the most important run label for a group with several active runs', async (t) => {
+  const zetaPlan = summary({ kind: 'plan', name: 'zeta.md', title: 'Zeta Plan', status: 'in-progress' });
+  const runsSpec = summary({
+    kind: 'spec',
+    name: 'runs-design.md',
+    title: 'Runs Spec',
+    status: 'in-progress',
+    plans: ['zeta.md', 'alpha.md'],
+  });
+  let runs: Record<string, Run> = {
+    [zetaPlan.path]: { agent: 'claude', state: 'working', terminalId: 'term-1' },
+    [alphaPlan.path]: { agent: 'claude', state: 'needs-you', terminalId: 'term-2' },
+  };
+  const host = mockHost({
+    requests: {
+      'plans.view': () => ready([runsSpec, alphaPlan, zetaPlan], runs),
+    },
+  });
+  const view = await mounted(t, host);
+  await view.settled();
+  const text = () => view.find({ type: 'ListItem', label: 'Runs Spec' })?.text ?? '';
+  assert.match(text(), /Needs you/);
+  assert.equal(/Working/.test(text()), false);
+
+  runs = {
+    [zetaPlan.path]: { agent: 'claude', state: 'working', terminalId: 'term-1' },
+    [alphaPlan.path]: { agent: 'claude', state: 'not-started', terminalId: 'term-2' },
+  };
+  await view.post('plans.changed', {});
+  await view.settled();
+  assert.match(text(), /Not started/);
+
+  runs = {
+    [zetaPlan.path]: { agent: 'claude', state: 'working', terminalId: 'term-1' },
+    [alphaPlan.path]: { agent: 'claude', state: 'starting', terminalId: 'term-2' },
+  };
+  await view.post('plans.changed', {});
+  await view.settled();
+  assert.match(text(), /Starting/);
+
+  runs = {
+    [zetaPlan.path]: { agent: 'claude', state: 'working', terminalId: 'term-1' },
+  };
+  await view.post('plans.changed', {});
+  await view.settled();
+  assert.match(text(), /Working/);
+  await finish(view);
+});
+
 test('shows every empty state', async (t) => {
   {
     const host = mockHost({ requests: { 'plans.view': () => ({ state: 'none' }) } });
@@ -551,9 +854,8 @@ test('keeps search, folds, open document, chosen agent and confirmation across a
   const view = await mounted(t, host);
   await view.settled();
 
-  await view.type({ label: 'Filter' }, 'alpha', { replace: true });
-  assert.equal(view.find({ type: 'ListItem', label: 'Alpha Done' }), null);
   await view.toggle({ type: 'Collapsible', label: 'Done' });
+  await view.type({ label: 'Filter' }, 'alpha', { replace: true });
   assert.ok(view.find({ type: 'ListItem', label: 'Alpha Done' }));
 
   await view.press({ label: 'Alpha Spec' });
@@ -581,5 +883,7 @@ test('keeps search, folds, open document, chosen agent and confirmation across a
   assert.ok(view.find({ type: 'ListItem', label: 'Alpha Done' }));
   assert.ok(view.find({ type: 'ListItem', label: 'Alpha Spec' }));
   assert.equal(view.find({ text: /Beta/ }), null);
+  await view.type({ label: 'Filter' }, '', { replace: true });
+  assert.ok(view.find({ type: 'ListItem', label: 'Alpha Done' }));
   await finish(view);
 });

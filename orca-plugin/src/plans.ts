@@ -200,6 +200,8 @@ export function createPlans(host: PlansHost): {
   let watched: string | null = null;
   let stop: (() => void) | null = null;
   let request = 0; // only the latest view() or dispose() may touch the watcher
+  let refresh = 0; // only the latest successfully settled view() may call changed()
+  let refreshOwner = 0; // start id of the view that raised refresh
   let alive = true;
   const pending = new Set<string>();
   const activeIds = new Set<string>(); // active terminal ids not yet matched to a run
@@ -246,6 +248,21 @@ export function createPlans(host: PlansHost): {
   const begin = async (): Promise<StoredRuns> => {
     await save();
     return load();
+  };
+  const scheduleRefresh = (mine: number, nextDue: number | null): void => {
+    if (!alive || mine <= refreshOwner) return;
+    refreshOwner = mine;
+    const ticket = ++refresh;
+    if (nextDue === null) return;
+    const delay = Math.max(0, nextDue - host.now());
+    void (async () => {
+      try {
+        await host.wait(delay);
+      } catch {
+        return;
+      }
+      if (alive && ticket === refresh) host.changed();
+    })();
   };
   const deliverOpencode = async (
     workspaceId: string,
@@ -298,8 +315,10 @@ export function createPlans(host: PlansHost): {
         if (found.state === 'ready') watch(found.workspace.path);
         else unwatch();
       }
-      if (found.state !== 'ready')
+      if (found.state !== 'ready') {
+        scheduleRefresh(mine, null);
         return found.state === 'remote' ? { state: 'remote', name: found.name } : { state: 'none' };
+      }
       const { context, workspace } = found;
       const docs: DocSummary[] = loadDocs(workspace.path).map((doc) => ({
         ...doc,
@@ -332,19 +351,7 @@ export function createPlans(host: PlansHost): {
         }
         await save();
       });
-      if (nextDue !== null && alive && mine === request) {
-        const delay = nextDue - host.now();
-        if (delay > 0) {
-          void (async () => {
-            try {
-              await host.wait(delay);
-            } catch {
-              return;
-            }
-            if (alive && mine === request) host.changed();
-          })();
-        }
-      }
+      scheduleRefresh(mine, nextDue);
       return {
         state: 'ready',
         workspace: { id: workspace.id, name: workspace.name, branch: workspace.branch ?? context.branch },
@@ -474,6 +481,7 @@ export function createPlans(host: PlansHost): {
 
     dispose() {
       request++;
+      refresh++;
       alive = false;
       unwatch();
     },

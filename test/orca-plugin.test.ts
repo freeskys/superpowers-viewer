@@ -885,6 +885,134 @@ test('dispose cancels a pending refresh', async () => {
   assert.equal(state.changed, 0);
 });
 
+test('a failed newer view keeps an older scheduled refresh', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const t0 = 1_000_000;
+  const clock = controlledClock(t0);
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: t0 })] },
+  });
+  state.values.set('runs', {
+    [alphaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0, seen: true },
+  });
+  let failAgents = false;
+  const baseCall = host.call.bind(host);
+  host.call = async (method, params) => {
+    if (method === 'agents.list' && failAgents) {
+      failAgents = false;
+      throw new Error('agents unavailable');
+    }
+    return baseCall(method, params);
+  };
+  const plans = createPlans(host);
+  try {
+    let view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'working');
+    assert.equal(clock.pending(), 1);
+
+    failAgents = true;
+    await assert.rejects(plans.view(), /agents unavailable/);
+    clock.advance(10_001);
+    await flush();
+    assert.equal(state.changed, 1);
+    view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'idle');
+    assert.equal(clock.pending(), 0);
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('a newer view without a due moment drops an older wait', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const t0 = 1_000_000;
+  const clock = controlledClock(t0);
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: t0 })] },
+  });
+  state.values.set('runs', {
+    [alphaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0, seen: true },
+  });
+  const plans = createPlans(host);
+  try {
+    const first = await plans.view();
+    assert.ok(first.state === 'ready');
+    assert.equal(first.runs[alphaPath].state, 'working');
+    assert.equal(clock.pending(), 1);
+
+    state.agents.w1 = [agentRow({ state: 'working', stateStartedAt: t0 })];
+    const second = await plans.view();
+    assert.ok(second.state === 'ready');
+    assert.equal(second.runs[alphaPath].state, 'working');
+    assert.equal(clock.pending(), 1);
+
+    clock.advance(10_001);
+    await flush();
+    assert.equal(state.changed, 0);
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('a due moment that passes during the save still signals a refresh', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const betaPath = betaOf(root);
+  const t0 = 1_000_000;
+  const clock = controlledClock(t0 + 9_998);
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: {
+      w1: [
+        agentRow({ terminalId: 'term-1', state: 'done', stateStartedAt: t0 }),
+        agentRow({ terminalId: 'term-2', state: 'working', stateStartedAt: t0 }),
+      ],
+    },
+  });
+  state.values.set('runs', {
+    [alphaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0, seen: true },
+    [betaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-2', startedAt: t0, seen: false },
+  });
+  const baseSet = host.set.bind(host);
+  host.set = async (key, value) => {
+    if (key === 'runs') clock.advance(5);
+    return baseSet(key, value);
+  };
+  const plans = createPlans(host);
+  try {
+    const view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'working');
+    assert.equal(clock.pending(), 1);
+
+    clock.advance(0);
+    await flush();
+    assert.equal(state.changed, 1);
+
+    const after = await plans.view();
+    assert.ok(after.state === 'ready');
+    assert.equal(after.runs[alphaPath].state, 'idle');
+    assert.equal(clock.pending(), 0);
+    clock.advance(60_000);
+    await flush();
+    assert.equal(state.changed, 1);
+  } finally {
+    plans.dispose();
+  }
+});
+
 test('a rejected refresh wait is swallowed', async () => {
   const root = makeRepo();
   const alphaPath = alphaOf(root);
