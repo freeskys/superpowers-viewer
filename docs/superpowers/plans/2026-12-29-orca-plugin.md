@@ -1,6 +1,6 @@
 # Orca Plugin Implementation Plan
 
-> **Status: IN PROGRESS.** Task 0 (launch test) under way; no code merged.
+> **Status: IN PROGRESS.** Task 0 (launch test) done; no code merged.
 
 > **For agentic workers:** This repository's owner runs multi-task plans through Orca orchestration (one executor per task, then a fresh reviewer from another vendor). That replaces the default Superpowers execution skill. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - `engines.orca` is `>=1.4.259`; `manifestVersion` 2; `execution` `trusted-worker`; `pluginApi` 1.
-- Capabilities are exactly `workspace:read`, `workspace:write`, `agent:read`, `agent:launch`, `storage:own`.
+- Capabilities are exactly `workspace:read`, `workspace:write`, `agent:read`, `agent:launch`, `terminal:send`, `storage:own`.
 - Agents are exactly Claude (`claude`), Codex (`codex`) and OpenCode (`opencode`), in that order, Claude first by default.
 - The plugin never writes to plans or specs, and never launches without the confirmation screen.
 - Zero runtime dependencies and no plugin build step.
@@ -29,7 +29,7 @@
 
 - A plan deleted or renamed while its confirmation is open: Start reports an error and launches nothing (Task 3).
 - Two child repositories with the same plan filename: launching one must not mark or block the other (Task 3).
-- An agent that reports `done` while starting up, before it receives the prompt: Execute must stay unavailable (Task 3).
+- An agent that reports `done` while starting up, or briefly between steps: Execute must stay unavailable (Task 3).
 - A document over 64 KiB with multi-byte characters: the cut must not break a character or exceed the limit (Task 2).
 - Focus moving to another workspace while a list or document request is in flight: the late answer must not replace the new workspace's view (Task 5).
 
@@ -44,15 +44,24 @@ Run this in the coordinator session, because the user must approve the plugin in
 - Create: a scaffold in the session's scratchpad, never in the repository
 - Modify: this plan, "Findings"
 
-- [ ] **Step 1:** Run `orca plugin create <scratchpad>/launch-spike --template worker-panel`. Give it the plan's five capabilities and three buttons, one per agent. Each calls `agent.launch` for the focused workspace with the prompt `Reply with the single word READY. Do not run tools or edit files.`
-- [ ] **Step 2:** Run `orca plugin dev watch <dir>`. Ask the user to approve it and press each button.
-- [ ] **Step 3:** For each agent, log `agents.list` every second for 60 seconds. Confirm that the prompt was submitted (the reply is READY), that `terminalId` matches the launch result, and which states appear in order.
-- [ ] **Step 4:** Call `terminal.focus` with the returned id, and `editor.open` with an absolute path and then a workspace-relative path. Record which path form works.
-- [ ] **Step 5:** Record the results under Findings, then unload the plugin with Ctrl-C.
+- [x] **Step 1:** Run `orca plugin create <scratchpad>/launch-spike --template worker-panel`. Give it the plan's five capabilities and three buttons, one per agent. Each calls `agent.launch` for the focused workspace with the prompt `Reply with the single word READY. Do not run tools or edit files.`
+- [x] **Step 2:** Run `orca plugin dev watch <dir>`. Ask the user to approve it and press each button.
+- [x] **Step 3:** For each agent, log `agents.list` every second for 60 seconds. Confirm that the prompt was submitted (the reply is READY), that `terminalId` matches the launch result, and which states appear in order.
+- [x] **Step 4:** Call `terminal.focus` with the returned id, and `editor.open` with an absolute path and then a workspace-relative path. Record which path form works.
+- [x] **Step 5:** Record the results under Findings, then unload the plugin with Ctrl-C.
 
 **Gate:** if any agent leaves the prompt unsubmitted, or never appears in `agents.list`, stop and ask the user. Do not start Task 1.
 
-**Findings:** not run yet.
+**Findings (2026-12-29, Orca 1.4.323, host API 1.10, OpenCode 2.5.1):** passed for Claude and Codex; passed for OpenCode with the changed method below.
+
+- Claude and Codex submit the prompt from `agent.launch` and are `working` within 4 seconds.
+- OpenCode given a prompt by `agent.launch` is unreliable. When it submits before its models load, it opens its provider dialog, keeps the prompt unsent and stays `done`. A blind Enter would select a provider.
+- OpenCode launched without a prompt opened normally (one launch). `terminal.sendText` with the prompt and `enter: true` then submitted single-line and multi-line text as one message, `working` within 1 second.
+- `terminal.sendText` rejects an empty `text`.
+- An agent is missing from `agents.list` for the first 1 to 3 seconds, and may report `done` before its first `working`.
+- Codex went `working`, `done`, `working`, `done` during one short prompt.
+- `terminalId` in `agents.list` matches the launch result, and `terminal.focus` works.
+- `editor.open` accepts only a workspace-relative path.
 
 ---
 
@@ -140,7 +149,7 @@ export interface DocSummary extends Doc {
 }
 export interface Run {
   agent: AgentId;
-  state: 'working' | 'needs-you';
+  state: 'starting' | 'working' | 'needs-you' | 'idle' | 'not-started';
   terminalId: string | null; // null while agent.launch is pending
 }
 export type View =
@@ -168,6 +177,7 @@ export interface PlansHost {
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
   now(): number;
+  wait(ms: number): Promise<void>;
   changed(): void; // tells open panels to reload
 }
 export class PlansError extends Error {
@@ -221,6 +231,7 @@ prompt(workspaceId: string, path: string): Promise<{ prompt: string; agent: Agen
 launch(workspaceId: string, path: string, agent: string): Promise<{ terminalId: string }>;
 openInEditor(workspaceId: string, path: string): Promise<void>;
 showTerminal(path: string): Promise<void>;
+agentChanged(terminalId: string | undefined, state: string): Promise<void>; // marks a run as seen
 ```
 
 - Storage keys: `agent` (an `AgentId`) and `runs`, a `Record<string, { agent: AgentId; workspaceId: string; terminalId: string | null; startedAt: number; seen: boolean }>`
@@ -229,14 +240,15 @@ showTerminal(path: string): Promise<void>;
 
 | Test                                          | Assertions                                                                                                                                       |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `launch sends the previewed prompt`           | `agent.launch` gets exactly `{ workspaceId, agent: 'opencode', prompt }`, with `prompt` equal to `prompt()`'s; the next `prompt()` returns `opencode` |
+| `launch sends the previewed prompt` | `agent.launch` gets exactly `{ workspaceId, agent: 'codex', prompt }`, with `prompt` equal to `prompt()`'s; the next `prompt()` returns `codex` |
 | `two simultaneous launches start one agent`   | `Promise.allSettled` of two calls gives one fulfilled and one `conflict`; `agent.launch` was called once                                         |
 | `a restarted worker still refuses a second`   | A new `createPlans` over the same storage rejects with `conflict`                                                                                |
 | `a failed launch can be retried`              | When `agent.launch` rejects, `launch` rejects with `action_failed` and the host's message; a second call succeeds                                |
 | `launch checks its input`                     | Agent `gemini`, an unlisted path, and a plan deleted after `prompt()` give `invalid_params`; a changed focus gives `conflict`; nothing launches   |
 | `launch refuses documents with nothing to run` | A done plan and a spec that has a plan give `invalid_params`                                                                                    |
-| `runs follow the agent`                       | `working` → `working`; `blocked` and `waiting` → `needs-you`; `done` after `working` → no run, and launching works again                         |
-| `a starting agent is not finished`            | `done`, or a missing agent, at 59 s with nothing seen → `working`; at 61 s → no run                                                              |
+| `runs follow the agent` | `working` → `working`; `blocked` and `waiting` → `needs-you`; after `working`, `done` for 9 s → `working`, for 11 s → `idle`, and launching works again; terminal gone → no run |
+| `OpenCode gets its prompt once it is ready` | `agent.launch` has no `prompt`; `terminal.sendText` is called once, 5 s after the agent is first listed as `done`, with `{ terminalId, text: prompt, enter: true }`; if it is never listed within 30 s, nothing is sent |
+| `a starting agent is not finished` | Unseen `done` → `starting` at 29 s, `not-started` at 31 s; unseen and missing → `starting` at 59 s, no run at 61 s; `agentChanged(id, 'working')` marks it seen |
 | `same filename in two repositories`           | In a folder workspace with `a/` and `b/`, a run on `a`'s plan leaves `b`'s plan launchable                                                       |
 | `bad stored data is ignored`                  | `runs: 'junk'` and `agent: 'gemini'` give no runs and `claude`                                                                                   |
 
@@ -244,11 +256,16 @@ showTerminal(path: string): Promise<void>;
 - [ ] **Step 3: Implement.** Add the path to an in-memory `Set` before the first `await`, and store the run before calling `agent.launch`; remove both if it fails. `view()` settles stored runs of the focused workspace against `agents.list`:
 
 ```
-agent listed as working, blocked or waiting → keep, seen = true
-agent done or missing → drop if seen, or if now - startedAt > 60_000; otherwise keep as working
+working             → 'working', seen = true
+blocked or waiting  → 'needs-you', seen = true
+done, seen          → 'idle' once now - stateStartedAt > 10_000, else 'working'
+done, not seen      → 'not-started' once now - startedAt > 30_000, else 'starting'
+missing             → drop if seen, or once now - startedAt > 60_000; else 'starting'
 ```
 
-`openInEditor` calls `editor.open` with the path form Task 0 recorded. `showTerminal` calls `terminal.focus` with the stored run's id.
+Only `idle` runs may be replaced by a new launch; every other state gives `conflict`. For OpenCode, `launch` returns once the terminal exists, and the prompt is delivered in the background. It is never resent.
+
+`openInEditor` calls `editor.open` with a workspace-relative path. `showTerminal` calls `terminal.focus` with the stored run's id.
 
 - [ ] **Step 4:** Run all five checks. Expected: PASS.
 - [ ] **Step 5:** Commit as `feat: launch an agent on a plan from the Orca plugin`.
@@ -283,7 +300,7 @@ agent done or missing → drop if seen, or if now - startedAt > 60_000; otherwis
 - [ ] **Step 2: Write the failing worker tests** with `mockHost` and `mountWorker`
 
   - `answers plans.view`: a temporary repository gives `state: 'ready'`, and `worker.refusals` is empty.
-  - `tells panels about workspace and agent changes`: emitting each event posts one `plans.changed`.
+  - `tells panels about workspace and agent changes`: emitting each event posts one `plans.changed`, and an agent event reaches `agentChanged`.
   - `passes error codes through`: `plans.launch` with an unlisted path rejects with code `invalid_params`.
   - `rejects malformed input`: `plans.launch` with `{ path: 5 }` rejects with `invalid_params`.
 
@@ -309,10 +326,10 @@ Views and fixed copy:
 
 | View         | Controls                                                                                                                                         |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| List         | Workspace name and branch; search `Input` labelled "Filter"; one `Collapsible` per non-empty status; `ListItem` with title, kinds, `done/total steps`, and "Working" or "Needs you" |
-| Document     | "All plans"; "Open in editor"; `Tabs` when the group has several documents; `Markdown`; main button "Execute plan", "Create plan" or "Open plan"; "Show terminal" instead while a run is active |
+| List         | Workspace name and branch; search `Input` labelled "Filter"; one `Collapsible` per non-empty status; `ListItem` with title, kinds, `done/total steps`, and the run's label: "Starting", "Working", "Needs you" or "Not started" |
+| Document     | "All plans"; "Open in editor"; `Tabs` when the group has several documents; `Markdown`; main button "Execute plan", "Create plan" or "Open plan"; "Show terminal" instead while a run is active (any state but `idle`) |
 | Confirmation | "Execute this plan?" or "Create a plan from this spec?"; agent `Select`; workspace; full prompt in `CodeView`; "Cancel"; "Start <agent>"          |
-| Started      | "<Agent> started"; "Show terminal"; "Back to the document"                                                                                        |
+| Started      | "<Agent> started", or "<Agent> has not started. Check its terminal." for `not-started`; "Show terminal"; "Back to the document"                                                                                        |
 
 | State         | Text                                                                      |
 | ------------- | ------------------------------------------------------------------------- |
@@ -328,7 +345,7 @@ Views and fixed copy:
   - `groups documents and folds Done`: In Progress entries are found; a Done title is not until its section is toggled.
   - `filters by title and filename`, including the no-match text.
   - `shows a document and switches between spec and plan`.
-  - `executes only after confirmation`: pressing "Execute plan" makes no `plans.launch` request. Selecting OpenCode and pressing "Start OpenCode" makes one, with `agent: 'opencode'`, then shows "OpenCode started".
+  - `executes only after confirmation`: pressing "Execute plan" makes no `plans.launch` request. Selecting OpenCode and pressing "Start OpenCode" makes one, with `agent: 'opencode'`, then shows "OpenCode started". A `not-started` run shows its message instead.
   - `ignores a second Start press`: with `plans.launch` pending, Start is disabled and one request exists.
   - `keeps the confirmation open when a launch fails`: shows the error, and Start is enabled again.
   - `closes the confirmation when the workspace changes`: a `plans.changed` whose new view has another workspace id returns to the list with no launch.
@@ -355,7 +372,7 @@ Views and fixed copy:
 - [ ] **Step 4 (coordinator, with the user):** Run `orca plugin dev watch orca-plugin` and check:
   - The list matches `spview` for this repository and follows a workspace switch.
   - Editing a plan updates the panel without a reload.
-  - A throwaway plan in a scratch repository launches once with each of Claude, Codex and OpenCode, and shows "Working".
+  - A throwaway plan in a scratch repository launches once with each of Claude and Codex, and three times with OpenCode, each showing "Working" without a key press.
   - "Show terminal" and "Open in editor" work, and a permission prompt shows "Needs you".
   - The 320 KB plan in another repository opens, cut, with its note.
 - [ ] **Step 5:** Run all five checks, `orca plugin test orca-plugin` and `orca plugin validate orca-plugin`. Expected: PASS.

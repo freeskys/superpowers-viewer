@@ -62,7 +62,7 @@ Mockup: [spview panel in Orca mockup](https://claude.ai/artifact/LE6MHjB3ghPUmzz
 
 1. The confirmation shows the agent (Claude, Codex or OpenCode, remembering the last choice), the workspace, and the full prompt.
 2. **Start** opens a new terminal in that workspace, starts the agent and sends the prompt.
-3. The panel then shows that the agent started, with **Show terminal**.
+3. The panel then shows "Starting", then "Working", with **Show terminal**. If the agent has not begun after 30 seconds, it shows "<Agent> has not started. Check its terminal."
 4. If the launch fails, for example because the agent is not installed, the confirmation stays open with the error, and the user can try again or pick another agent.
 
 The workspace is fixed when the confirmation opens. If the user focuses another workspace before pressing Start, the confirmation closes and nothing is launched.
@@ -71,7 +71,7 @@ The agent's own permission prompts still apply. The plugin neither changes nor b
 
 ### While an agent is running
 
-- Execute is unavailable for a document from the moment Start is pressed until its agent's terminal closes or the agent reports `done`.
+- Execute is unavailable for a document from the moment Start is pressed until its agent's terminal closes, or the agent has reported `done` for 10 seconds. Codex reports `done` briefly between steps, so a shorter one does not count.
 - `working` shows as "Working". `blocked` and `waiting` show as "Needs you".
 - `done` means that the agent's turn ended, not that the plan is complete. Plan status always comes from the file.
 
@@ -80,6 +80,12 @@ The agent's own permission prompts still apply. The plugin neither changes nor b
 - No focused workspace: "Open a workspace to see its plans."
 - No documents: "No plans or specs in docs/superpowers yet." The panel fills in when one appears.
 - A remote workspace: "Remote workspaces are not supported yet."
+
+### Sending the prompt
+
+- Claude and Codex receive the prompt as part of `agent.launch`.
+- OpenCode is launched without a prompt. The worker waits until Orca reports it ready, waits 5 more seconds, then types the prompt and presses Enter once. Given a prompt at launch, OpenCode 2.5.1 sometimes submits before its models load; it then opens its provider dialog and leaves the prompt unsent.
+- The plugin never sends a second Enter, because it could select something in a dialog.
 
 ## Prompts
 
@@ -133,6 +139,7 @@ Orca workspace/agent events ─┘        launch request ◀─────┘
 | `workspace:write` | Opening a file and showing the agent's terminal  |
 | `agent:read`      | Showing "Working" and "Needs you"                |
 | `agent:launch`    | Starting the chosen agent                        |
+| `terminal:send`   | Sending the prompt to OpenCode                   |
 | `storage:own`     | Remembering the agent choice and running launches |
 
 A `trusted-worker` plugin runs as the user and is not sandboxed. The plugin's README must say so.
@@ -146,7 +153,7 @@ A `trusted-worker` plugin runs as the user and is not sandboxed. The plugin's RE
 
 ## Build order and risk
 
-First, build a throwaway plugin that only calls `agent.launch` with a harmless prompt, once for each agent. It must show that the prompt is submitted, not just typed, and that the agent appears in `agents.list`. This behaviour is documented but has not been tried. If it fails, stop and revisit this design.
+A throwaway plugin tested launching on 2026-12-29; the plan records the results. The OpenCode method worked in one terminal, for single-line and multi-line prompts. The 5-second wait is based on that test, so a slower start may still need the user, and the panel says so.
 
 The minimum Orca version is 1.4.259, the first release with host API 1.7, which `terminal.focus` needs. The installed version is 1.4.323.
 
