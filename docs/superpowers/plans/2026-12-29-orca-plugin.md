@@ -1,6 +1,6 @@
 # Orca Plugin Implementation Plan
 
-> **Status: IN PROGRESS.** Tasks 0 to 5 done on `orca-plugin`; nothing merged to `main`.
+> **Status: IN PROGRESS.** Tasks 0 to 6 done on `orca-plugin`, except the check in Orca (Task 6, Step 4); nothing merged to `main`.
 
 > **For agentic workers:** This repository's owner runs multi-task plans through Orca orchestration (one executor per task, then a fresh reviewer from another vendor). That replaces the default Superpowers execution skill. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -366,14 +366,14 @@ Views and fixed copy:
 - Create: `orca-plugin/README.md`
 - Modify: `README.md`, `ARCHITECTURE.md`, this plan and its spec (status lines)
 
-- [ ] **Step 1:** Write `orca-plugin/README.md`: what the panel does, the install command for a cloned folder (Orca cannot install a repository subfolder from a Git link), the spec's permission table, the statement that the plugin runs with the user's full access and is not sandboxed, and the v1 limits.
-- [ ] **Step 2:** Add an Orca section to `README.md` that links to it.
-- [ ] **Step 3:** Update `ARCHITECTURE.md` sections 1 to 5 and 7 to 11: files, data flow, worker and panel, plugin storage keys, Orca as an external tool, the launch guard, `orca plugin test` as a local-only check, the limits and the date.
+- [x] **Step 1:** Write `orca-plugin/README.md`: what the panel does, the install command for a cloned folder (Orca cannot install a repository subfolder from a Git link), the spec's permission table, the statement that the plugin runs with the user's full access and is not sandboxed, and the v1 limits.
+- [x] **Step 2:** Add an Orca section to `README.md` that links to it.
+- [x] **Step 3:** Update `ARCHITECTURE.md` sections 1 to 5 and 7 to 11: files, data flow, worker and panel, plugin storage keys, Orca as an external tool, the launch guard, `orca plugin test` as a local-only check, the limits and the date.
 - [ ] **Step 4 (coordinator, with the user):** Run `orca plugin dev watch orca-plugin` and check:
   - The list matches `spview` for this repository and follows a workspace switch.
   - Editing a plan updates the panel without a reload.
   - A throwaway plan in a scratch repository launches once with each of Claude and Codex, and three times with OpenCode, each showing "Working" without a key press.
   - "Show terminal" and "Open in editor" work, and a permission prompt shows "Needs you".
   - The 320 KB plan in another repository opens, cut, with its note.
-- [ ] **Step 5:** Run all five checks, `orca plugin test orca-plugin` and `orca plugin validate orca-plugin`. Expected: PASS.
-- [ ] **Step 6:** Commit as `docs: document the Orca plugin`. Set both status lines to IMPLEMENTED only in the commit that completes the merge to `main`.
+- [x] **Step 5:** Run all five checks, `orca plugin test orca-plugin` and `orca plugin validate orca-plugin`. Expected: PASS.
+- [x] **Step 6:** Commit as `docs: document the Orca plugin`. Set both status lines to IMPLEMENTED only in the commit that completes the merge to `main`.
