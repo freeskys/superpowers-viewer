@@ -17,6 +17,7 @@
 - 2026-12-29, user: for this plan, a second failed review that is only about documentation is fixed and checked by the coordinator without stopping. Why: no code changes, and the final review covers the whole branch.
 - 2026-12-29, agent: the worker tells the panel when a run state falls due, instead of the panel asking more often. Why: the spec promises Execute after 10 seconds and a not-started message after 30, and frequent requests would reload the open document each time.
 - 2026-12-29, user: fix the small panel bugs found in review before the live check. Why: the live check should test the version that is kept.
+- 2026-12-30, user: ship with a status that can be up to a minute late when a refresh fails at the moment it falls due, and after a failed launch in a workspace the user left and came back to. Why: both correct themselves, and no wrong or second agent starts.
 
 ## Known bugs
 
@@ -36,3 +37,4 @@
 
 - The full OpenCode launch, from Start to a working agent, has not run in Orca as one sequence.
 - Whether the panel still follows file changes after more than five quiet minutes in a running Orca.
+- Why one run of npm test hung for 10 minutes in test/web.test.ts during the review of the panel; the next run passed in 9 seconds.
