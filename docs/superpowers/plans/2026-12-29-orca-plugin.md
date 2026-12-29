@@ -1,6 +1,6 @@
 # Orca Plugin Implementation Plan
 
-> **Status: IN PROGRESS.** Tasks 0 to 4 done on `orca-plugin`; nothing merged to `main`.
+> **Status: IN PROGRESS.** Tasks 0 to 5 done on `orca-plugin`; nothing merged to `main`.
 
 > **For agentic workers:** This repository's owner runs multi-task plans through Orca orchestration (one executor per task, then a fresh reviewer from another vendor). That replaces the default Superpowers execution skill. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -340,7 +340,7 @@ Views and fixed copy:
 | Truncated     | "This document is too long to show in full. Open it in the editor to read the rest." |
 | Load failed   | The error's message, with a "Try again" button                            |
 
-- [ ] **Step 1: Write the failing panel tests** with `mount` and `mockHost({ requests })`. Each also asserts that `view.errors` and `view.refusals` are empty.
+- [x] **Step 1: Write the failing panel tests** with `mount` and `mockHost({ requests })`. Each also asserts that `view.errors` and `view.refusals` are empty.
 
   - `groups documents and folds Done`: In Progress entries are found; a Done title is not until its section is toggled.
   - `filters by title and filename`, including the no-match text.
@@ -352,10 +352,10 @@ Views and fixed copy:
   - `ignores late answers`: a `plans.view` answer that resolves after a newer one does not replace it; the same holds for `plans.body` after another document opens.
   - `shows every empty state`, one assertion per row of the state table.
 
-- [ ] **Step 2:** Run `orca plugin test orca-plugin`. Expected: FAIL.
-- [ ] **Step 3: Implement the panel.** State lives in atoms. Number each `plans.view` and `plans.body` request and drop an answer whose number is not the latest. On `plans.changed`, reload the view and the open document. If the open document has gone, return to the list.
-- [ ] **Step 4:** Run `npx tsc -p orca-plugin`, `orca plugin test orca-plugin`, `orca plugin check orca-plugin` and all five checks. Expected: PASS with no warnings.
-- [ ] **Step 5:** Commit as `feat: add the Orca plugin panel`.
+- [x] **Step 2:** Run `orca plugin test orca-plugin`. Expected: FAIL.
+- [x] **Step 3: Implement the panel.** State lives in atoms. Number each `plans.view` and `plans.body` request and drop an answer whose number is not the latest. On `plans.changed`, reload the view and the open document. If the open document has gone, return to the list.
+- [x] **Step 4:** Run `npx tsc -p orca-plugin`, `orca plugin test orca-plugin`, `orca plugin check orca-plugin` and all five checks. Expected: PASS with no warnings.
+- [x] **Step 5:** Commit as `feat: add the Orca plugin panel`.
 
 ---
 
