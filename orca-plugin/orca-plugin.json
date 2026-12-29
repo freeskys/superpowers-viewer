@@ -1,0 +1,34 @@
+{
+  "manifestVersion": 2,
+  "id": "superpowers-viewer",
+  "name": "Superpowers Viewer",
+  "version": "0.1.0",
+  "description": "Lists the focused workspace's Superpowers plans and specs, and starts an agent on one.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.260"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "plans",
+        "title": "Plans and specs",
+        "icon": "file-text",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "events": [{ "on": "workspace.changed" }, { "on": "agent.status.changed" }]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "agent:read" },
+    { "kind": "agent:launch" },
+    { "kind": "terminal:send" },
+    { "kind": "storage:own" }
+  ]
+}
