@@ -13,6 +13,7 @@
   "scripts": {
     "build": "node node_modules/typescript7/bin/tsc && node node_modules/typescript7/bin/tsc -p web && vite build --config web/vite.config.ts --logLevel warn",
     "dev:web": "vite --config web/vite.config.ts",
+    "sync:orca": "node -e \"const fs = require('node:fs'); fs.mkdirSync('orca-plugin/src/shared', { recursive: true }); for (const f of ['docs.ts', 'status.ts']) fs.copyFileSync('src/' + f, 'orca-plugin/src/shared/' + f)\"",
     "test": "node node_modules/typescript7/bin/tsc && node --test --enable-source-maps \"dist/test/**/*.test.js\"",
     "coverage": "node node_modules/typescript7/bin/tsc && node --test --enable-source-maps --experimental-test-coverage --test-coverage-lines=80 --test-coverage-branches=80 --test-coverage-functions=80 \"dist/test/**/*.test.js\"",
     "prepare": "npm run build",

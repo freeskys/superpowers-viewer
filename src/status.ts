@@ -165,6 +165,18 @@ export function executePrompt(doc: Pick<Doc, 'kind'>, rel: string, abs: string):
   ].join('\n');
 }
 
+export function launchPrompt(doc: Pick<Doc, 'kind'>, rel: string, abs: string): string {
+  if (doc.kind === 'spec') return executePrompt(doc, rel, abs);
+  return [
+    `Implement the plan at ${rel}.`,
+    '',
+    `Keep the plan's status current for spview, which watches ${abs}. If you work in a worktree, make these edits to that file, not the worktree copy, and do not commit them from the worktree:`,
+    '1. Before the first task, set the line under the title to `> **Status: IN PROGRESS.**` (add it if missing).',
+    '2. When a task is complete and reviewed, change all of its `- [ ]` steps to `- [x]`.',
+    '3. When all the work is complete and reviewed, set the line to `> **Status: IMPLEMENTED.**`, and set the same line in the spec linked from the plan header.',
+  ].join('\n');
+}
+
 export function readPrompt(rel: string): string {
   return `Read ${rel} and summarise its goal, current status, and the work that remains.`;
 }

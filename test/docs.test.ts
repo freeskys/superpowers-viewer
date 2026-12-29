@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   executePrompt,
+  launchPrompt,
   groupCategory,
   groupDocs,
   linkSpecs,
@@ -115,6 +116,16 @@ test('executePrompt asks for the Status line and checkboxes that spview reads', 
   const spec = executePrompt({ kind: 'spec' }, 'docs/superpowers/specs/s.md', '/x');
   assert.match(spec, /superpowers:writing-plans .*specs\/s\.md/);
   assert.equal(parseStatus(spec.match(/`(> \*\*Status: NOT IMPLEMENTED\.\*\*)`/)![1]), 'todo');
+});
+
+test('launchPrompt leaves the execution method to the user', () => {
+  const p = launchPrompt({ kind: 'plan' }, 'docs/superpowers/plans/a b.md', '/r/docs/superpowers/plans/a b.md');
+  assert.match(p, /^Implement the plan at docs\/superpowers\/plans\/a b\.md\./);
+  assert.doesNotMatch(p, /superpowers:|ledger/);
+  assert.ok(p.includes('/r/docs/superpowers/plans/a b.md'));
+  for (const s of ['IN PROGRESS', 'IMPLEMENTED', '- [x]']) assert.ok(p.includes(s));
+  const spec = [{ kind: 'spec' }, 's.md', '/r/s.md'] as const;
+  assert.equal(launchPrompt(...spec), executePrompt(...spec));
 });
 
 test('linkSpecs: a spec with no status of its own takes it from the plans linked to it', () => {
