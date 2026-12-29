@@ -1077,72 +1077,50 @@ test('a failed run write after launch keeps the run in memory', async () => {
   }
 });
 
-test('a failed run read after launch keeps the run in memory and delivers', async () => {
+test('a failed runs read on first use fails without writing and retries', async () => {
   const root = makeRepo();
-  const alphaPath = alphaOf(root);
   const betaPath = betaOf(root);
   const clock = manualClock(14_000_000);
   const start = clock.now();
   const { host, state } = fakeHost({ context: context(), workspaces: [workspace(root)], clock });
-  const plans = createPlans(host);
-  try {
-    const preview = await plans.prompt('w1', alphaPath);
-    const other = await plans.launch('w1', betaPath, 'codex');
-    assert.equal(other.terminalId, 'term-1');
-    state.agents.w1 = [
-      agentRow({ terminalId: 'term-1', agent: 'codex', state: 'working', stateStartedAt: start }),
-      agentRow({ terminalId: 'term-2', agent: 'opencode', state: 'done', stateStartedAt: start }),
-    ];
+  const first = createPlans(host);
+  await first.launch('w1', betaPath, 'codex');
+  first.dispose();
 
-    let failNextGet = false;
-    let getFailures = 0;
-    const baseGet = host.get.bind(host);
-    host.get = async (key) => {
-      if (key === 'runs' && failNextGet) {
+  let failNextGet = true;
+  let gets = 0;
+  let sets = 0;
+  const baseGet = host.get.bind(host);
+  host.get = async (key) => {
+    if (key === 'runs') {
+      gets += 1;
+      if (failNextGet) {
         failNextGet = false;
-        getFailures += 1;
         throw new Error('runs read failed');
       }
-      return baseGet(key);
-    };
-    const baseCall = host.call.bind(host);
-    host.call = async (method, params) => {
-      const result = await baseCall(method, params);
-      if (method === 'agent.launch') failNextGet = true;
-      return result;
-    };
-
-    const launched = await plans.launch('w1', alphaPath, 'opencode');
-    assert.equal(launched.terminalId, 'term-2');
-    assert.equal(getFailures, 1);
-    await flush();
-    const sends = state.calls.filter((c) => c.method === 'terminal.sendText');
-    assert.equal(sends.length, 1);
-    assert.deepEqual(sends[0].params, { terminalId: 'term-2', text: preview.prompt, enter: true });
-
-    const before = state.values.get('runs') as Record<string, { terminalId: string | null }>;
-    assert.equal(before[alphaPath].terminalId, null);
-    assert.equal(before[betaPath].terminalId, 'term-1');
-
-    state.agents.w1 = [
-      agentRow({ terminalId: 'term-1', agent: 'codex', state: 'working', stateStartedAt: start }),
-      agentRow({ terminalId: 'term-2', agent: 'opencode', state: 'working', stateStartedAt: start }),
-    ];
-    clock.set(start + 61_000);
-    await assert.rejects(plans.launch('w1', alphaPath, 'opencode'), conflict);
-    assert.equal(state.calls.filter((c) => c.method === 'agent.launch').length, 2);
-
-    const view = await plans.view();
+    }
+    return baseGet(key);
+  };
+  const baseSet = host.set.bind(host);
+  host.set = async (key, value) => {
+    if (key === 'runs') sets += 1;
+    return baseSet(key, value);
+  };
+  state.agents.w1 = [agentRow({ terminalId: 'term-1', agent: 'codex', state: 'working', stateStartedAt: start })];
+  const second = createPlans(host);
+  try {
+    await assert.rejects(second.view(), /runs read failed/);
+    assert.equal(gets, 1);
+    assert.equal(sets, 0);
+    const view = await second.view();
     assert.ok(view.state === 'ready');
-    assert.equal(view.runs[alphaPath]?.state, 'working');
     assert.equal(view.runs[betaPath]?.state, 'working');
-    const after = state.values.get('runs') as Record<string, { terminalId: string | null; seen: boolean }>;
-    assert.equal(after[alphaPath].terminalId, 'term-2');
-    assert.equal(after[alphaPath].seen, true);
-    assert.equal(after[betaPath].terminalId, 'term-1');
-    assert.equal(after[betaPath].seen, true);
+    assert.equal(gets, 2);
+    assert.equal(sets, 1);
+    const stored = state.values.get('runs') as Record<string, { seen: boolean }>;
+    assert.equal(stored[betaPath].seen, true);
   } finally {
-    plans.dispose();
+    second.dispose();
   }
 });
 
@@ -1179,6 +1157,138 @@ test('a failed reservation before launch refuses and can be retried', async () =
     assert.equal(state.calls.filter((c) => c.method === 'agent.launch').length, 1);
     const stored = state.values.get('runs') as Record<string, { terminalId: string | null }>;
     assert.equal(stored[alphaPath].terminalId, 'term-1');
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('a failed working event save survives a done event', async () => {
+  const results: { restarted: boolean; state: string | undefined; relaunched: string }[] = [];
+  for (const restarted of [false, true]) {
+    const root = makeRepo();
+    const alphaPath = alphaOf(root);
+    const clock = manualClock(16_000_000);
+    const start = clock.now();
+    const { host, state } = fakeHost({ context: context(), workspaces: [workspace(root)], clock });
+    let failNextRuns = false;
+    let failures = 0;
+    const baseSet = host.set.bind(host);
+    host.set = async (key, value) => {
+      if (key === 'runs' && failNextRuns) {
+        failNextRuns = false;
+        failures += 1;
+        throw new Error('storage unavailable');
+      }
+      return baseSet(key, value);
+    };
+    const initial = createPlans(host);
+    await initial.launch('w1', alphaPath, 'codex');
+    let plans = initial;
+    if (restarted) {
+      initial.dispose();
+      plans = createPlans(host);
+    }
+    try {
+      failNextRuns = true;
+      await plans.agentChanged('term-1', 'working');
+      assert.equal(failures, 1);
+      await plans.agentChanged('term-1', 'done');
+      state.agents.w1 = [
+        agentRow({ terminalId: 'term-1', agent: 'codex', state: 'done', stateStartedAt: start + 20_000 }),
+      ];
+      clock.set(start + 31_000);
+      const view = await plans.view();
+      const stateName = view.state === 'ready' ? view.runs[alphaPath]?.state : view.state;
+      let relaunched = '';
+      try {
+        relaunched = (await plans.launch('w1', alphaPath, 'codex')).terminalId;
+      } catch (err) {
+        relaunched = err instanceof PlansError ? err.code : String(err);
+      }
+      results.push({ restarted, state: stateName, relaunched });
+    } finally {
+      plans.dispose();
+    }
+  }
+  assert.deepEqual(results, [
+    { restarted: false, state: 'idle', relaunched: 'term-2' },
+    { restarted: true, state: 'idle', relaunched: 'term-2' },
+  ]);
+});
+
+test('a failed runs read on first agentChanged still marks the agent seen', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const clock = manualClock(17_000_000);
+  const start = clock.now();
+  const { host, state } = fakeHost({ context: context(), workspaces: [workspace(root)], clock });
+  const first = createPlans(host);
+  await first.launch('w1', alphaPath, 'codex');
+  first.dispose();
+  state.agents.w1 = [agentRow({ terminalId: 'term-1', agent: 'codex', state: 'done', stateStartedAt: start + 20_000 })];
+  clock.set(start + 31_000);
+
+  let failNextGet = true;
+  let getFailures = 0;
+  const baseGet = host.get.bind(host);
+  host.get = async (key) => {
+    if (key === 'runs' && failNextGet) {
+      failNextGet = false;
+      getFailures += 1;
+      throw new Error('runs read failed');
+    }
+    return baseGet(key);
+  };
+
+  const second = createPlans(host);
+  try {
+    await assert.rejects(second.agentChanged('term-1', 'working'), /runs read failed/);
+    assert.equal(getFailures, 1);
+    const view = await second.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath]?.state, 'idle');
+  } finally {
+    second.dispose();
+  }
+});
+
+test('a failed launch cleanup save still rejects with the host error and retries', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const { host, state } = fakeHost({ context: context(), workspaces: [workspace(root)] });
+  state.launchError = new Error('Codex is not installed');
+  let failNextRuns = false;
+  let failures = 0;
+  const baseSet = host.set.bind(host);
+  host.set = async (key, value) => {
+    if (key === 'runs' && failNextRuns) {
+      failNextRuns = false;
+      failures += 1;
+      throw new Error('storage unavailable');
+    }
+    return baseSet(key, value);
+  };
+  let launchCalls = 0;
+  const baseCall = host.call.bind(host);
+  host.call = async (method, params) => {
+    if (method === 'agent.launch') {
+      launchCalls += 1;
+      if (launchCalls === 1) failNextRuns = true;
+    }
+    return baseCall(method, params);
+  };
+  const plans = createPlans(host);
+  try {
+    await assert.rejects(
+      plans.launch('w1', alphaPath, 'codex'),
+      (err: unknown) =>
+        err instanceof PlansError && err.code === 'action_failed' && err.message === 'Codex is not installed',
+    );
+    assert.equal(failures, 1);
+    state.launchError = null;
+    const retried = await plans.launch('w1', alphaPath, 'codex');
+    assert.ok(retried.terminalId);
+    assert.equal(state.calls.filter((c) => c.method === 'agent.launch').length, 2);
   } finally {
     plans.dispose();
   }

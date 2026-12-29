@@ -193,15 +193,13 @@ export function createPlans(host: PlansHost): {
   let request = 0; // only the latest view() or dispose() may touch the watcher
   let alive = true;
   const pending = new Set<string>();
-  const earlySeen = new Set<string>(); // terminal ids reported active before agent.launch returns
-  const memoryRuns: StoredRuns = {}; // launched runs held here until a storage write succeeds
+  const activeIds = new Set<string>(); // active terminal ids not yet matched to a run
+  let runs: StoredRuns | null = null;
+  let dirty = false;
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const next = chain.then(fn);
-    chain = next.then(
-      () => undefined,
-      () => undefined,
-    );
+    chain = next.catch(() => undefined);
     return next;
   };
   const watch = (root: string) => {
@@ -215,23 +213,30 @@ export function createPlans(host: PlansHost): {
     stop = null;
     watched = null;
   };
-  const loadRuns = async (): Promise<StoredRuns> => {
-    const runs = readRuns(await host.get('runs'));
-    for (const [docPath, run] of Object.entries(memoryRuns)) runs[docPath] = { ...run };
+  const applyActive = () => {
+    if (!runs) return;
+    for (const id of activeIds)
+      for (const run of Object.values(runs)) if (run.terminalId === id && !run.seen) run.seen = dirty = true;
+    if (pending.size === 0) activeIds.clear();
+  };
+  const load = async (): Promise<StoredRuns> => {
+    if (runs) return runs;
+    runs = readRuns(await host.get('runs'));
+    applyActive();
     return runs;
   };
-  const saveRuns = async (runs: StoredRuns): Promise<boolean> => {
-    for (const docPath of Object.keys(memoryRuns)) {
-      if (docPath in runs) memoryRuns[docPath] = { ...runs[docPath] };
-      else delete memoryRuns[docPath];
-    }
-    try {
-      await host.set('runs', runs);
-      for (const docPath of Object.keys(memoryRuns)) delete memoryRuns[docPath];
-      return true;
-    } catch {
-      return false;
-    }
+  const save = async (): Promise<boolean> => {
+    if (!runs || !dirty) return true;
+    const ok = await host
+      .set('runs', structuredClone(runs))
+      .then(() => true)
+      .catch(() => false);
+    dirty = !ok;
+    return ok;
+  };
+  const begin = async (): Promise<StoredRuns> => {
+    await save();
+    return load();
   };
   const deliverOpencode = async (
     workspaceId: string,
@@ -292,35 +297,34 @@ export function createPlans(host: PlansHost): {
         body: '',
         steps: progress(doc.body),
       }));
-      const runs: Record<string, Run> = {};
+      const visible: Record<string, Run> = {};
       await serial(async () => {
-        const stored = await loadRuns();
-        const mineRuns = Object.keys(stored).filter((docPath) => stored[docPath].workspaceId === workspace.id);
-        let dirty = false;
+        const map = await begin();
+        const mineRuns = Object.keys(map).filter((docPath) => map[docPath].workspaceId === workspace.id);
         if (mineRuns.length) {
           const agents = await listAgents(host, workspace.id);
           const now = host.now();
           for (const docPath of mineRuns) {
-            const run = stored[docPath];
+            const run = map[docPath];
             const row = run.terminalId === null ? undefined : agents.find((a) => a.terminalId === run.terminalId);
             const before = run.seen;
             const state = settleRun(run, row, now);
             if (state === null) {
-              delete stored[docPath];
+              delete map[docPath];
               dirty = true;
             } else {
               if (run.seen !== before) dirty = true;
-              runs[docPath] = { agent: run.agent, state, terminalId: run.terminalId };
+              visible[docPath] = { agent: run.agent, state, terminalId: run.terminalId };
             }
           }
         }
-        if (dirty || Object.keys(memoryRuns).length > 0) await saveRuns(stored);
+        await save();
       });
       return {
         state: 'ready',
         workspace: { id: workspace.id, name: workspace.name, branch: workspace.branch ?? context.branch },
         docs,
-        runs,
+        runs: visible,
       };
     },
 
@@ -348,33 +352,35 @@ export function createPlans(host: PlansHost): {
         const { doc, docs } = findDoc(workspace, path);
         if (!runnable(doc, docs)) throw new PlansError('invalid_params', 'That document has nothing to run.');
         const text = launchPrompt(doc, relative(workspace.path, doc.path), doc.path);
-        let stored: StoredRun = { agent, workspaceId, terminalId: null, startedAt: 0, seen: false };
+        let run: StoredRun = { agent, workspaceId, terminalId: null, startedAt: 0, seen: false };
         await serial(async () => {
-          const runs = await loadRuns();
-          const existing = runs[path];
+          const map = await begin();
+          const existing = map[path];
+          let prior: StoredRun | null = null;
           if (existing) {
             const agents = existing.terminalId === null ? [] : await listAgents(host, existing.workspaceId);
             const row =
-              existing.terminalId === null
-                ? undefined
-                : agents.find((candidate) => candidate.terminalId === existing.terminalId);
+              existing.terminalId === null ? undefined : agents.find((c) => c.terminalId === existing.terminalId);
+            const before = existing.seen;
             const state = settleRun(existing, row, host.now());
+            if (existing.seen !== before) dirty = true;
             if (state === null) {
-              delete runs[path];
+              delete map[path];
+              dirty = true;
             } else if (state !== 'idle') {
               throw new PlansError('conflict', 'This document already has an agent starting or running.');
+            } else {
+              prior = existing;
             }
           }
-          stored = { agent, workspaceId, terminalId: null, startedAt: host.now(), seen: false };
-          runs[path] = stored;
-          memoryRuns[path] = { ...stored };
-          try {
-            await host.set('agent', agent);
-          } catch {
-            // Remembering the agent choice is best-effort; it must not block a launch.
-          }
-          if (!(await saveRuns(runs))) {
-            delete memoryRuns[path];
+          run = { agent, workspaceId, terminalId: null, startedAt: host.now(), seen: false };
+          map[path] = run;
+          dirty = true;
+          await host.set('agent', agent).catch(() => {}); // agent choice is best-effort
+          if (!(await save())) {
+            if (prior) map[path] = prior;
+            else delete map[path];
+            dirty = true;
             throw new PlansError('action_failed', 'Could not save the launch.');
           }
         });
@@ -386,31 +392,28 @@ export function createPlans(host: PlansHost): {
           terminalId = result.terminalId;
         } catch (error) {
           await serial(async () => {
-            const runs = await loadRuns();
-            const current = runs[path];
-            if (current && current.startedAt === stored.startedAt && current.terminalId === null) delete runs[path];
-            await saveRuns(runs);
+            const map = await begin();
+            const current = map[path];
+            if (current && current.startedAt === run.startedAt && current.terminalId === null) {
+              delete map[path];
+              dirty = true;
+            }
+            await save();
           });
           throw new PlansError('action_failed', errorText(error));
         }
         await serial(async () => {
-          const early = earlySeen.delete(terminalId);
-          const updated: StoredRun = { ...stored, terminalId, seen: early };
-          memoryRuns[path] = { ...updated };
-          try {
-            const runs = await loadRuns();
-            runs[path] = { ...updated };
-            memoryRuns[path] = { ...updated };
-            await saveRuns(runs);
-          } catch {
-            // The storage read failed: keep the launched run in memory and skip writing this list.
-          }
+          const map = await begin();
+          map[path] = { ...(map[path] ?? run), terminalId };
+          dirty = true;
+          applyActive();
+          await save();
         });
-        if (agent === 'opencode') void deliverOpencode(workspaceId, terminalId, text, stored.startedAt);
+        if (agent === 'opencode') void deliverOpencode(workspaceId, terminalId, text, run.startedAt);
         return { terminalId };
       } finally {
         pending.delete(path);
-        if (pending.size === 0) earlySeen.clear();
+        if (pending.size === 0 && runs) activeIds.clear();
       }
     },
 
@@ -421,31 +424,26 @@ export function createPlans(host: PlansHost): {
     },
 
     async showTerminal(path) {
-      const runs = await serial(() => loadRuns());
-      const run = runs[path];
+      const run = await serial(async () => {
+        const map = await begin();
+        await save();
+        return map[path];
+      });
       if (!run) throw new PlansError('invalid_params', 'No terminal is recorded for that document.');
       if (!run.terminalId) throw new PlansError('conflict', 'The agent terminal is not ready yet.');
       await host.call('terminal.focus', { terminalId: run.terminalId });
     },
 
     async agentChanged(terminalId, state) {
-      if (!terminalId) return;
-      if (state !== 'working' && state !== 'blocked' && state !== 'waiting') return;
+      const active = state === 'working' || state === 'blocked' || state === 'waiting';
       await serial(async () => {
-        const runs = await loadRuns();
-        let dirty = false;
-        let matched = false;
-        for (const run of Object.values(runs)) {
-          if (run.terminalId === terminalId) {
-            matched = true;
-            if (!run.seen) {
-              run.seen = true;
-              dirty = true;
-            }
-          }
+        if (terminalId && active && (!runs || pending.size > 0)) activeIds.add(terminalId);
+        await begin();
+        if (terminalId && active) {
+          activeIds.add(terminalId);
+          applyActive();
         }
-        if (!matched && pending.size > 0) earlySeen.add(terminalId);
-        if (dirty) await saveRuns(runs);
+        await save();
       });
     },
 
