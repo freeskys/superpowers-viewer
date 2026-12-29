@@ -14,13 +14,14 @@ The plugin never writes to plans or specs. Status changes come from the launched
 
 ## Install
 
-Requires Orca 1.4.260 or later (host API 1.10). Install from the [`orca-plugin` folder's GitHub link](https://github.com/freeskys/superpowers-viewer/tree/orca-plugin/orca-plugin):
+Requires Orca 1.4.260 or later (host API 1.10). Orca installs Git links from the repository root only, so clone the repository and install the `orca-plugin` folder:
 
 ```sh
-orca plugin install https://github.com/freeskys/superpowers-viewer/tree/orca-plugin/orca-plugin
+git clone https://github.com/freeskys/superpowers-viewer
+orca plugin install superpowers-viewer/orca-plugin
 ```
 
-Works once the `orca-plugin` branch is on GitHub. Orca asks for approval and prints the exact `--approve <fingerprint>` command to re-run; read that approval first. The plugin has no build step and no runtime dependencies; Orca loads its TypeScript directly.
+To update, pull the repository and run the install command again. Orca asks for approval and prints the exact `--approve <fingerprint>` command to re-run; read that approval first. The plugin has no build step and no runtime dependencies; Orca loads its TypeScript directly.
 
 For local development from a checkout:
 
