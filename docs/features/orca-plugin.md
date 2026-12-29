@@ -15,6 +15,7 @@
 - 2026-12-29, agent: launch records live in memory, with a copy in plugin storage. Why: rereading storage at every step let one failed save leave a finished agent stuck as not started.
 - 2026-12-29, agent: the open panel asks for the plan list once a minute. Why: Orca stops an idle worker, and the file watcher with it, after about five minutes even while the panel is open.
 - 2026-12-29, user: for this plan, a second failed review that is only about documentation is fixed and checked by the coordinator without stopping. Why: no code changes, and the final review covers the whole branch.
+- 2026-12-29, agent: the worker tells the panel when a run state falls due, instead of the panel asking more often. Why: the spec promises Execute after 10 seconds and a not-started message after 30, and frequent requests would reload the open document each time.
 
 ## Known bugs
 
