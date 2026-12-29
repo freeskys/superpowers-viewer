@@ -1,6 +1,6 @@
 # Orca Plugin Implementation Plan
 
-> **Status: IN PROGRESS.** Tasks 0 to 3 done on `orca-plugin`; nothing merged to `main`.
+> **Status: IN PROGRESS.** Tasks 0 to 4 done on `orca-plugin`; nothing merged to `main`.
 
 > **For agentic workers:** This repository's owner runs multi-task plans through Orca orchestration (one executor per task, then a fresh reviewer from another vendor). That replaces the default Superpowers execution skill. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -296,18 +296,18 @@ Only `idle` runs may be replaced by a new launch; every other state gives `confl
 
 `PluginPanelEvents` has `'plans.changed': Record<string, never>`.
 
-- [ ] **Step 1:** Write the manifest: `id` `superpowers-viewer`, `name` `Superpowers Viewer`, `version` `0.1.0`, `license` `MIT`, one components panel (`id` `plans`, `title` `Plans and specs`, `icon` `file-text`), and events `workspace.changed` and `agent.status.changed`. Copy the scaffold's `tsconfig.json` and `.gitignore`.
-- [ ] **Step 2: Write the failing worker tests** with `mockHost` and `mountWorker`
+- [x] **Step 1:** Write the manifest: `id` `superpowers-viewer`, `name` `Superpowers Viewer`, `version` `0.1.0`, `license` `MIT`, one components panel (`id` `plans`, `title` `Plans and specs`, `icon` `file-text`), and events `workspace.changed` and `agent.status.changed`. Copy the scaffold's `tsconfig.json` and `.gitignore`.
+- [x] **Step 2: Write the failing worker tests** with `mockHost` and `mountWorker`
 
   - `answers plans.view`: a temporary repository gives `state: 'ready'`, and `worker.refusals` is empty.
   - `tells panels about workspace and agent changes`: emitting each event posts one `plans.changed`, and an agent event reaches `agentChanged`.
   - `passes error codes through`: `plans.launch` with an unlisted path rejects with code `invalid_params`.
   - `rejects malformed input`: `plans.launch` with `{ path: 5 }` rejects with `invalid_params`.
 
-- [ ] **Step 3:** Run `orca plugin test orca-plugin`. Expected: FAIL because `worker.ts` is missing.
-- [ ] **Step 4: Implement `worker.ts`.** The default export `activate(orca)` builds the `PlansHost`, registers the six handlers and both events, and checks that each input field is a string. `deactivate` calls `dispose()`.
-- [ ] **Step 5:** Run `orca plugin types orca-plugin`, `npx tsc -p orca-plugin`, `orca plugin test orca-plugin`, `orca plugin validate orca-plugin` and all five checks. Expected: PASS.
-- [ ] **Step 6:** Commit as `feat: add the Orca plugin worker`.
+- [x] **Step 3:** Run `orca plugin test orca-plugin`. Expected: FAIL because `worker.ts` is missing.
+- [x] **Step 4: Implement `worker.ts`.** The default export `activate(orca)` builds the `PlansHost`, registers the six handlers and both events, and checks that each input field is a string. `deactivate` calls `dispose()`.
+- [x] **Step 5:** Run `orca plugin types orca-plugin`, `npx tsc -p orca-plugin`, `orca plugin test orca-plugin`, `orca plugin validate orca-plugin` and all five checks. Expected: PASS.
+- [x] **Step 6:** Commit as `feat: add the Orca plugin worker`.
 
 ---
 
