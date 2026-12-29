@@ -14,6 +14,7 @@
 - 2026-12-29, agent: an OpenCode prompt that was not sent before a plugin restart is never sent later. Why: it could be typed twice.
 - 2026-12-29, agent: launch records live in memory, with a copy in plugin storage. Why: rereading storage at every step let one failed save leave a finished agent stuck as not started.
 - 2026-12-29, agent: the open panel asks for the plan list once a minute. Why: Orca stops an idle worker, and the file watcher with it, after about five minutes even while the panel is open.
+- 2026-12-29, user: for this plan, a second failed review that is only about documentation is fixed and checked by the coordinator without stopping. Why: no code changes, and the final review covers the whole branch.
 
 ## Known bugs
 
