@@ -1,6 +1,6 @@
 # Orca Plugin Implementation Plan
 
-> **Status: IN PROGRESS.** Task 0 (launch test) done; no code merged.
+> **Status: IN PROGRESS.** Tasks 0 to 1 done on `orca-plugin`; nothing merged to `main`.
 
 > **For agentic workers:** This repository's owner runs multi-task plans through Orca orchestration (one executor per task, then a fresh reviewer from another vendor). That replaces the default Superpowers execution skill. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -77,7 +77,7 @@ Run this in the coordinator session, because the user must approve the plugin in
 
 - Produces: `launchPrompt(doc: Pick<Doc, 'kind'>, rel: string, abs: string): string` in `src/status.ts`; `npm run sync:orca`
 
-- [ ] **Step 1: Write the failing prompt test** in `test/docs.test.ts`
+- [x] **Step 1: Write the failing prompt test** in `test/docs.test.ts`
 
 ```ts
 test('launchPrompt leaves the execution method to the user', () => {
@@ -91,19 +91,19 @@ test('launchPrompt leaves the execution method to the user', () => {
 });
 ```
 
-- [ ] **Step 2:** Run `npm test`. Expected: the compile fails because `launchPrompt` is not exported.
-- [ ] **Step 3: Implement `launchPrompt`.** A spec delegates to `executePrompt`. A plan uses this exact text:
+- [x] **Step 2:** Run `npm test`. Expected: the compile fails because `launchPrompt` is not exported.
+- [x] **Step 3: Implement `launchPrompt`.** A spec delegates to `executePrompt`. A plan uses this exact text:
 
 ```
 Implement the plan at ${rel}.
 
 Keep the plan's status current for spview, which watches ${abs}. If you work in a worktree, make these edits to that file, not the worktree copy, and do not commit them from the worktree:
 1. Before the first task, set the line under the title to `> **Status: IN PROGRESS.**` (add it if missing).
-2. When a task is complete and reviewed, change all of its `- [ ]` steps to `- [x]`.
+2. When a task is complete and reviewed, change all of its `- [x]` steps to `- [x]`.
 3. When all the work is complete and reviewed, set the line to `> **Status: IMPLEMENTED.**`, and set the same line in the spec linked from the plan header.
 ```
 
-- [ ] **Step 4: Write the failing copy test** in `test/orca-plugin.test.ts`
+- [x] **Step 4: Write the failing copy test** in `test/orca-plugin.test.ts`
 
 ```ts
 test('the plugin ships current copies of the shared modules', () => {
@@ -116,11 +116,11 @@ test('the plugin ships current copies of the shared modules', () => {
 });
 ```
 
-- [ ] **Step 5:** Run `npm test`. Expected: FAIL with ENOENT.
-- [ ] **Step 6:** Add `"sync:orca"` to `package.json`: a `node -e` one-liner that creates `orca-plugin/src/shared` and copies both files, so it also works on Windows. Run it.
-- [ ] **Step 7:** Add the sync rule to `AGENTS.md` "Working rules". Add `orca-plugin/` and the command to `ARCHITECTURE.md` sections 1 and 8.
-- [ ] **Step 8:** Run all five checks. Expected: PASS.
-- [ ] **Step 9:** Commit as `feat: add the Orca launch prompt and shared copies`.
+- [x] **Step 5:** Run `npm test`. Expected: FAIL with ENOENT.
+- [x] **Step 6:** Add `"sync:orca"` to `package.json`: a `node -e` one-liner that creates `orca-plugin/src/shared` and copies both files, so it also works on Windows. Run it.
+- [x] **Step 7:** Add the sync rule to `AGENTS.md` "Working rules". Add `orca-plugin/` and the command to `ARCHITECTURE.md` sections 1 and 8.
+- [x] **Step 8:** Run all five checks. Expected: PASS.
+- [x] **Step 9:** Commit as `feat: add the Orca launch prompt and shared copies`.
 
 ---
 
