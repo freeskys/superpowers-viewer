@@ -74,6 +74,30 @@ function manualClock(start = 1_000_000): Clock & { set(at: number): void; advanc
   };
 }
 
+function controlledClock(start = 1_000_000): Clock & { advance(ms: number): void; pending(): number } {
+  let time = start;
+  const waiters: { at: number; resolve: () => void }[] = [];
+  return {
+    now: () => time,
+    wait: (ms) =>
+      new Promise<void>((resolve) => {
+        waiters.push({ at: time + ms, resolve });
+      }),
+    advance: (ms) => {
+      time += ms;
+      for (let index = 0; index < waiters.length;) {
+        if (waiters[index].at <= time) {
+          const [waiter] = waiters.splice(index, 1);
+          waiter.resolve();
+        } else {
+          index += 1;
+        }
+      }
+    },
+    pending: () => waiters.length,
+  };
+}
+
 function fakeHost(init: {
   context: Context | null;
   workspaces?: WorkspaceRow[];
@@ -92,7 +116,10 @@ function fakeHost(init: {
   };
   const clock = init.clock ?? {
     now: () => Date.now(),
-    wait: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+    wait: (ms: number) =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, ms).unref(); // a background state refresh must not hold the test process
+      }),
   };
   const host: PlansHost = {
     async call(method, params) {
@@ -590,6 +617,295 @@ test('runs follow the agent', async () => {
     assert.equal(view.runs[alphaPath], undefined);
     const stored = state.values.get('runs') as Record<string, unknown>;
     assert.ok(!(alphaPath in stored));
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('view refreshes just after a seen done agent waits 10 s', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const t0 = 1_000_000;
+  const clock = controlledClock(t0);
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: t0 })] },
+  });
+  state.values.set('runs', {
+    [alphaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0, seen: true },
+  });
+  const plans = createPlans(host);
+  try {
+    let view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'working');
+    assert.equal(clock.pending(), 1);
+    clock.advance(10_000);
+    await flush();
+    assert.equal(state.changed, 0);
+    clock.advance(1);
+    await flush();
+    assert.equal(state.changed, 1);
+    view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'idle');
+    assert.equal(clock.pending(), 0);
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('view refreshes just after an unseen done agent waits 30 s', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const t0 = 1_000_000;
+  const clock = controlledClock(t0);
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: t0 })] },
+  });
+  state.values.set('runs', {
+    [alphaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0, seen: false },
+  });
+  const plans = createPlans(host);
+  try {
+    let view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'starting');
+    assert.equal(clock.pending(), 1);
+    clock.advance(30_000);
+    await flush();
+    assert.equal(state.changed, 0);
+    clock.advance(1);
+    await flush();
+    assert.equal(state.changed, 1);
+    view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'not-started');
+    assert.equal(clock.pending(), 0);
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('view refreshes just after a missing agent waits 60 s', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const t0 = 1_000_000;
+  const clock = controlledClock(t0);
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [] },
+  });
+  state.values.set('runs', {
+    [alphaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0, seen: false },
+  });
+  const plans = createPlans(host);
+  try {
+    let view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'starting');
+    assert.equal(clock.pending(), 1);
+    clock.advance(60_000);
+    await flush();
+    assert.equal(state.changed, 0);
+    clock.advance(1);
+    await flush();
+    assert.equal(state.changed, 1);
+    view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath], undefined);
+    assert.equal(clock.pending(), 0);
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('view schedules no refresh for states that change only by events or are settled', async () => {
+  const t0 = 1_000_000;
+  const cases = [
+    {
+      name: 'working',
+      at: t0,
+      seen: true,
+      row: agentRow({ state: 'working', stateStartedAt: t0 }),
+      expected: 'working',
+    },
+    {
+      name: 'needs-you',
+      at: t0,
+      seen: true,
+      row: agentRow({ state: 'blocked', stateStartedAt: t0 }),
+      expected: 'needs-you',
+    },
+    {
+      name: 'waiting',
+      at: t0,
+      seen: true,
+      row: agentRow({ state: 'waiting', stateStartedAt: t0 }),
+      expected: 'needs-you',
+    },
+    {
+      name: 'idle',
+      at: t0 + 11_000,
+      seen: true,
+      row: agentRow({ state: 'done', stateStartedAt: t0 }),
+      expected: 'idle',
+    },
+    {
+      name: 'not-started',
+      at: t0 + 31_000,
+      seen: false,
+      row: agentRow({ state: 'done', stateStartedAt: t0 }),
+      expected: 'not-started',
+    },
+  ];
+  for (const entry of cases) {
+    const root = makeRepo();
+    const alphaPath = alphaOf(root);
+    const clock = controlledClock(entry.at);
+    const { host, state } = fakeHost({
+      context: context(),
+      workspaces: [workspace(root)],
+      clock,
+      agents: { w1: [entry.row] },
+    });
+    state.values.set('runs', {
+      [alphaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0, seen: entry.seen },
+    });
+    const plans = createPlans(host);
+    try {
+      const view = await plans.view();
+      assert.ok(view.state === 'ready');
+      assert.equal(view.runs[alphaPath].state, entry.expected, entry.name);
+      assert.equal(clock.pending(), 0, entry.name);
+      clock.advance(120_000);
+      await flush();
+      assert.equal(state.changed, 0, entry.name);
+    } finally {
+      plans.dispose();
+    }
+  }
+});
+
+test('successive views schedule one refresh for the same moment', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const t0 = 1_000_000;
+  const clock = controlledClock(t0);
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: t0 })] },
+  });
+  state.values.set('runs', {
+    [alphaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0, seen: true },
+  });
+  const plans = createPlans(host);
+  try {
+    await plans.view();
+    await plans.view();
+    assert.equal(clock.pending(), 2);
+    clock.advance(10_001);
+    await flush();
+    assert.equal(state.changed, 1);
+    const view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'idle');
+    assert.equal(clock.pending(), 0);
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('overlapping views schedule one refresh for the same moment', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const t0 = 1_000_000;
+  const clock = controlledClock(t0);
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: t0 })] },
+  });
+  state.values.set('runs', {
+    [alphaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0, seen: true },
+  });
+  const gate = gateFirstList(host);
+  const plans = createPlans(host);
+  try {
+    const older = plans.view();
+    await gate.held;
+    const newer = await plans.view();
+    assert.ok(newer.state === 'ready');
+    assert.equal(newer.runs[alphaPath].state, 'working');
+    gate.release();
+    await older;
+    assert.equal(clock.pending(), 1);
+    clock.advance(10_001);
+    await flush();
+    assert.equal(state.changed, 1);
+    const view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'idle');
+  } finally {
+    gate.release();
+    plans.dispose();
+  }
+});
+
+test('dispose cancels a pending refresh', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const t0 = 1_000_000;
+  const clock = controlledClock(t0);
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: t0 })] },
+  });
+  state.values.set('runs', {
+    [alphaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0, seen: true },
+  });
+  const plans = createPlans(host);
+  await plans.view();
+  assert.equal(clock.pending(), 1);
+  plans.dispose();
+  clock.advance(10_001);
+  await flush();
+  assert.equal(state.changed, 0);
+});
+
+test('a rejected refresh wait is swallowed', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const t0 = 1_000_000;
+  const clock: Clock = { now: () => t0, wait: () => Promise.reject(new Error('wait failed')) };
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: t0 })] },
+  });
+  state.values.set('runs', {
+    [alphaPath]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0, seen: true },
+  });
+  const plans = createPlans(host);
+  try {
+    const view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'working');
+    await flush();
+    assert.equal(state.changed, 0);
   } finally {
     plans.dispose();
   }

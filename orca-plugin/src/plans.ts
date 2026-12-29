@@ -127,25 +127,34 @@ async function listAgents(host: PlansHost, workspaceId: string): Promise<AgentRo
   return Array.isArray(result?.agents) ? (result.agents as AgentRow[]) : [];
 }
 
-function settleRun(run: StoredRun, row: AgentRow | undefined, now: number): Run['state'] | null {
+interface SettledRun {
+  state: Run['state'] | null;
+  due: number | null; // absolute time just after which the state changes by time alone
+}
+
+function settleRun(run: StoredRun, row: AgentRow | undefined, now: number): SettledRun {
   if (!row) {
-    if (run.seen || now - run.startedAt > MISSING_TIMEOUT_MS) return null;
-    return 'starting';
+    if (run.seen || now - run.startedAt > MISSING_TIMEOUT_MS) return { state: null, due: null };
+    return { state: 'starting', due: run.startedAt + MISSING_TIMEOUT_MS + 1 };
   }
   if (row.state === 'working') {
     run.seen = true;
-    return 'working';
+    return { state: 'working', due: null };
   }
   if (row.state === 'blocked' || row.state === 'waiting') {
     run.seen = true;
-    return 'needs-you';
+    return { state: 'needs-you', due: null };
   }
   if (row.state === 'done') {
-    if (run.seen) return now - row.stateStartedAt > DONE_SETTLE_MS ? 'idle' : 'working';
-    return now - run.startedAt > START_TIMEOUT_MS ? 'not-started' : 'starting';
+    if (run.seen) {
+      if (now - row.stateStartedAt > DONE_SETTLE_MS) return { state: 'idle', due: null };
+      return { state: 'working', due: row.stateStartedAt + DONE_SETTLE_MS + 1 };
+    }
+    if (now - run.startedAt > START_TIMEOUT_MS) return { state: 'not-started', due: null };
+    return { state: 'starting', due: run.startedAt + START_TIMEOUT_MS + 1 };
   }
-  if (run.seen || now - run.startedAt > MISSING_TIMEOUT_MS) return null;
-  return 'starting';
+  if (run.seen || now - run.startedAt > MISSING_TIMEOUT_MS) return { state: null, due: null };
+  return { state: 'starting', due: run.startedAt + MISSING_TIMEOUT_MS + 1 };
 }
 
 async function workspaceFor(host: PlansHost, workspaceId: string): Promise<WorkspaceRow> {
@@ -298,6 +307,7 @@ export function createPlans(host: PlansHost): {
         steps: progress(doc.body),
       }));
       const visible: Record<string, Run> = {};
+      let nextDue: number | null = null;
       await serial(async () => {
         const map = await begin();
         const mineRuns = Object.keys(map).filter((docPath) => map[docPath].workspaceId === workspace.id);
@@ -308,7 +318,9 @@ export function createPlans(host: PlansHost): {
             const run = map[docPath];
             const row = run.terminalId === null ? undefined : agents.find((a) => a.terminalId === run.terminalId);
             const before = run.seen;
-            const state = settleRun(run, row, now);
+            const settled = settleRun(run, row, now);
+            if (settled.due !== null && (nextDue === null || settled.due < nextDue)) nextDue = settled.due;
+            const state = settled.state;
             if (state === null) {
               delete map[docPath];
               dirty = true;
@@ -320,6 +332,19 @@ export function createPlans(host: PlansHost): {
         }
         await save();
       });
+      if (nextDue !== null && alive && mine === request) {
+        const delay = nextDue - host.now();
+        if (delay > 0) {
+          void (async () => {
+            try {
+              await host.wait(delay);
+            } catch {
+              return;
+            }
+            if (alive && mine === request) host.changed();
+          })();
+        }
+      }
       return {
         state: 'ready',
         workspace: { id: workspace.id, name: workspace.name, branch: workspace.branch ?? context.branch },
@@ -362,7 +387,7 @@ export function createPlans(host: PlansHost): {
             const row =
               existing.terminalId === null ? undefined : agents.find((c) => c.terminalId === existing.terminalId);
             const before = existing.seen;
-            const state = settleRun(existing, row, host.now());
+            const state = settleRun(existing, row, host.now()).state;
             if (existing.seen !== before) dirty = true;
             if (state === null) {
               delete map[path];

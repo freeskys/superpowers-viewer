@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { test as testWithContext } from 'node:test';
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing';
 import * as worker from './worker';
 
@@ -153,4 +154,49 @@ test('reports other failures as action_failed with the message', async () => {
     return true;
   });
   await mounted.deactivate();
+});
+
+testWithContext('posts plans.changed when a done run becomes idle after 10 s', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const root = tempRepo();
+  const plan = alphaPlan(root);
+  const now = Date.now();
+  const host = mockHost({
+    results: {
+      ...readyResults(root),
+      'agents.list': {
+        agents: [{ terminalId: 'term-1', title: null, agent: 'claude', state: 'done', stateStartedAt: now }],
+      },
+    },
+    storage: {
+      runs: {
+        [plan]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: now, seen: true },
+      },
+    },
+  });
+  const mounted = await mountWorker(worker, { host });
+  try {
+    const initial = mounted.posts.length;
+    const view = await mounted.request('plans.view');
+    assert.equal(view.state, 'ready');
+    assert.equal(view.state === 'ready' ? view.runs[plan]?.state : null, 'working');
+    assert.equal(mounted.posts.length, initial);
+
+    t.mock.timers.tick(10_000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(mounted.posts.length, initial);
+    t.mock.timers.tick(1);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(mounted.posts.length, initial + 1);
+    assert.deepEqual(mounted.posts.at(-1), { event: 'plans.changed', payload: {} });
+
+    const after = await mounted.request('plans.view');
+    assert.equal(after.state, 'ready');
+    assert.equal(after.state === 'ready' ? after.runs[plan]?.state : null, 'idle');
+    t.mock.timers.tick(60_000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(mounted.posts.length, initial + 1);
+  } finally {
+    await mounted.deactivate();
+  }
 });

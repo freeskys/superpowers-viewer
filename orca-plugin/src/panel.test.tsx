@@ -359,6 +359,31 @@ test('ignores late answers', async (t) => {
   await finish(view);
 });
 
+test('shows Execute plan again when a run becomes idle on plans.changed', async (t) => {
+  let runs: Record<string, Run> = {
+    [alphaPlan.path]: { agent: 'claude', state: 'working', terminalId: 'term-1' },
+  };
+  const host = mockHost({
+    requests: {
+      'plans.view': () => ready([alphaPlan], runs),
+      'plans.body': () => ({ text: '# Alpha Plan\n\nStep one', truncated: false }),
+    },
+  });
+  const view = await mounted(t, host);
+  await view.settled();
+
+  await view.press({ label: 'Alpha Plan' });
+  assert.ok(view.find({ text: 'Show terminal' }));
+  assert.equal(view.find({ text: 'Execute plan' }), null);
+
+  runs = {};
+  await view.post('plans.changed', {});
+  await view.settled();
+  assert.ok(view.find({ text: 'Execute plan' }));
+  assert.equal(view.find({ text: 'Show terminal' }), null);
+  await finish(view);
+});
+
 test('shows every empty state', async (t) => {
   {
     const host = mockHost({ requests: { 'plans.view': () => ({ state: 'none' }) } });
