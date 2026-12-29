@@ -117,7 +117,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 ### 3.5. Orca plugin core: `orca-plugin/src/model.ts` and `plans.ts`
 
 - `createPlans(host)` resolves the focused workspace from `workspace.readContext` and `workspace.list`: no focused workspace is `none`, a non-`local` `hostId` or UNC path is `remote`, else `ready` with `DocSummary[]` (bodies stripped, `steps` from `progress`) and empty `runs`.
-- It keeps one `watchDocs` on the focused workspace path, replacing it only when the path changes, and reports writes through `host.changed()`.
+- It keeps one `watchDocs` on the focused workspace path, replacing it only when the path changes, and reports writes through `host.changed()`; only the latest `view()` request or `dispose()` may start or stop it.
 - `body(workspaceId, path)` accepts only a path in the current `loadDocs` result for the same focused workspace (`conflict` for a stale workspace, `invalid_params` otherwise); `clip` cuts documents over `MARKDOWN_LIMIT` (64 KiB) at a character and line boundary and sets `truncated`.
 - `actionFor` wraps `primaryAction` and returns `null` for a done plan. `model.ts` imports only pure `status.ts`, so the panel can use it.
 

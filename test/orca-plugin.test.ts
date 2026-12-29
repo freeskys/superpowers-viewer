@@ -92,6 +92,29 @@ async function waitFor(check: () => boolean, ms = 3000): Promise<void> {
   }
 }
 
+// Holds the first workspace.list call until release() so two view() calls can be overlapped.
+function gateFirstList(host: PlansHost) {
+  const base = host.call.bind(host);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markHeld: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    markHeld = resolve;
+  });
+  let armed = true;
+  host.call = async (method, params) => {
+    if (method === 'workspace.list' && armed) {
+      armed = false;
+      markHeld();
+      await gate;
+    }
+    return base(method, params);
+  };
+  return { held, release };
+}
+
 test('view lists the focused workspace', async () => {
   const root = makeRepo();
   const { host } = fakeHost({ context: context(), workspaces: [workspace(root)] });
@@ -113,8 +136,13 @@ test('view lists the focused workspace', async () => {
 });
 
 test('view without a workspace', async () => {
-  for (const ctx of [null, context(undefined)]) {
-    const { host } = fakeHost({ context: ctx });
+  const root = makeRepo();
+  const contexts: [Context | null, WorkspaceRow[]][] = [
+    [null, []],
+    [{ branch: 'main', displayName: 'Repo 1', terminals: [] }, [workspace(root)]],
+  ];
+  for (const [ctx, workspaces] of contexts) {
+    const { host } = fakeHost({ context: ctx, workspaces });
     const plans = createPlans(host);
     try {
       assert.deepEqual(await plans.view(), { state: 'none' });
@@ -180,6 +208,57 @@ test('view reports file changes for one workspace', async () => {
   } finally {
     plans.dispose();
   }
+});
+
+test('an older view does not replace the watcher of a newer workspace', async () => {
+  const a = makeRepo();
+  const b = makeRepo();
+  const { host, state } = fakeHost({
+    context: context('w1'),
+    workspaces: [workspace(a, { id: 'w1' }), workspace(b, { id: 'w2', name: 'Repo 2' })],
+  });
+  const gate = gateFirstList(host);
+  const plans = createPlans(host);
+  try {
+    const older = plans.view();
+    await gate.held;
+    state.context = context('w2');
+    const newer = await plans.view();
+    assert.equal(newer.state, 'ready');
+    if (newer.state === 'ready') assert.equal(newer.workspace.id, 'w2');
+    gate.release();
+    const old = await older;
+    assert.equal(old.state, 'ready');
+    if (old.state === 'ready') assert.equal(old.workspace.id, 'w1');
+
+    await new Promise((resolve) => setTimeout(resolve, 100)); // macOS FSEvents needs a moment to arm
+    fs.appendFileSync(path.join(b, 'docs/superpowers/plans/2026-01-02-beta.md'), '\nmore\n');
+    await waitFor(() => state.changed > 0);
+    const before = state.changed;
+    fs.appendFileSync(path.join(a, 'docs/superpowers/plans/2026-01-02-beta.md'), '\nmore\n');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(state.changed, before);
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('dispose during a pending view does not start a watcher', async () => {
+  const root = makeRepo();
+  const { host, state } = fakeHost({ context: context(), workspaces: [workspace(root)] });
+  const gate = gateFirstList(host);
+  const plans = createPlans(host);
+  const pending = plans.view();
+  await gate.held;
+  plans.dispose();
+  gate.release();
+  const result = await pending;
+  assert.equal(result.state, 'ready');
+
+  await new Promise((resolve) => setTimeout(resolve, 100)); // macOS FSEvents needs a moment to arm
+  fs.appendFileSync(path.join(root, 'docs/superpowers/plans/2026-01-02-beta.md'), '\nmore\n');
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(state.changed, 0);
 });
 
 test('body returns only listed documents', async () => {

@@ -74,6 +74,7 @@ export function createPlans(host: PlansHost): {
 } {
   let watched: string | null = null;
   let stop: (() => void) | null = null;
+  let request = 0; // only the latest view() or dispose() may touch the watcher
   const watch = (root: string) => {
     if (watched === root) return;
     stop?.();
@@ -88,13 +89,15 @@ export function createPlans(host: PlansHost): {
 
   return {
     async view() {
+      const mine = ++request;
       const found = await resolve(host);
-      if (found.state !== 'ready') {
-        unwatch();
-        return found.state === 'remote' ? { state: 'remote', name: found.name } : { state: 'none' };
+      if (mine === request) {
+        if (found.state === 'ready') watch(found.workspace.path);
+        else unwatch();
       }
+      if (found.state !== 'ready')
+        return found.state === 'remote' ? { state: 'remote', name: found.name } : { state: 'none' };
       const { context, workspace } = found;
-      watch(workspace.path);
       const docs: DocSummary[] = loadDocs(workspace.path).map((doc) => ({
         ...doc,
         body: '',
@@ -122,6 +125,9 @@ export function createPlans(host: PlansHost): {
       return clip(doc.body);
     },
 
-    dispose: unwatch,
+    dispose() {
+      request++;
+      unwatch();
+    },
   };
 }
