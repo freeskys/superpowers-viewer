@@ -13,6 +13,10 @@ function tempRepo(): string {
   return root;
 }
 
+function emptyRepo(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'spview-orca-'));
+}
+
 function readyResults(root: string): Record<string, unknown> {
   return {
     'workspace.readContext': { workspaceId: 'w1', branch: 'main', displayName: 'Repo', terminals: [] },
@@ -158,7 +162,7 @@ test('reports other failures as action_failed with the message', async () => {
 
 testWithContext('posts plans.changed when a done run becomes idle after 10 s', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const root = tempRepo();
+  const root = emptyRepo(); // a just-written plan can deliver a late fs.watch event on the mocked clock
   const plan = alphaPlan(root);
   const now = Date.now();
   const host = mockHost({
