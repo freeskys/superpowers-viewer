@@ -1,6 +1,6 @@
 # Orca Plugin Implementation Plan
 
-> **Status: IN PROGRESS.** Tasks 0 to 1 done on `orca-plugin`; nothing merged to `main`.
+> **Status: IN PROGRESS.** Tasks 0 to 2 done on `orca-plugin`; nothing merged to `main`.
 
 > **For agentic workers:** This repository's owner runs multi-task plans through Orca orchestration (one executor per task, then a fresh reviewer from another vendor). That replaces the default Superpowers execution skill. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -195,7 +195,7 @@ export function createPlans(host: PlansHost): {
 };
 ```
 
-- [ ] **Step 1: Write the failing tests.** Use `makeRepo()` and a `fakeHost` helper that answers `workspace.readContext`, `workspace.list` and `agents.list` from mutable fields and records every call.
+- [x] **Step 1: Write the failing tests.** Use `makeRepo()` and a `fakeHost` helper that answers `workspace.readContext`, `workspace.list` and `agents.list` from mutable fields and records every call.
 
 | Test                                           | Assertions                                                                                                                |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -207,10 +207,10 @@ export function createPlans(host: PlansHost): {
 | `clip keeps characters whole within the limit` | `clip('é\n'.repeat(40000))` is `truncated`, at most 65536 bytes, ends in `\n` and has no `\uFFFD`; `clip('x'.repeat(70000))` is 65536 long; `clip('short')` is unchanged |
 | `actionFor follows the spec's button table`    | Todo plan → `execute`; done plan → `null`; spec without a plan → `create`; done spec without a plan → `null`; linked spec → `open` with the plan's path |
 
-- [ ] **Step 2:** Run `npm test`. Expected: the compile fails because the modules are missing.
-- [ ] **Step 3: Implement both files.** `view()` matches the context's `workspaceId` against `workspace.list` to get `path` and `hostId`. It keeps one `watchDocs` watcher, replaced only when the path changes. `runs` is `{}` until Task 3. `actionFor` wraps `primaryAction` and returns null for a done plan.
-- [ ] **Step 4:** Run all five checks. Expected: PASS.
-- [ ] **Step 5:** Commit as `feat: read plans for the focused Orca workspace`.
+- [x] **Step 2:** Run `npm test`. Expected: the compile fails because the modules are missing.
+- [x] **Step 3: Implement both files.** `view()` matches the context's `workspaceId` against `workspace.list` to get `path` and `hostId`. It keeps one `watchDocs` watcher, replaced only when the path changes. `runs` is `{}` until Task 3. `actionFor` wraps `primaryAction` and returns null for a done plan.
+- [x] **Step 4:** Run all five checks. Expected: PASS.
+- [x] **Step 5:** Commit as `feat: read plans for the focused Orca workspace`.
 
 ---
 
