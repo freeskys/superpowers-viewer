@@ -131,6 +131,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 - `clip` cuts documents over `MARKDOWN_LIMIT` (64 KiB) at a character and line boundary and sets `truncated`.
 - `actionFor` wraps `primaryAction` and returns `null` for a done plan. `model.ts` imports only pure `status.ts`, so the panel can use it.
 - `worker.ts` default-exports `activate(orca)`, which builds `createPlans` over a `PlansHost` backed by `orca.host.call`, `orca.storage`, `Date.now`/`setTimeout` and `orca.panels.post('plans.changed', {})`. It registers `plans.view`, `plans.body`, `plans.prompt`, `plans.launch`, `plans.open` and `plans.terminal`; every input field must be a string (`invalid_params`). `PlansError` codes and messages pass through; any other failure becomes `action_failed` with its message, not a stack trace. `workspace.changed` and `agent.status.changed` post `plans.changed`; the agent handler awaits `agentChanged` inside a catch so a storage or host failure never stops the worker and still posts. `deactivate()` calls the plans `dispose()`; `protocol.ts` declares the request and panel event contract.
+- `panel.tsx` exports `setup(ctx)`, which requests `plans.view` every 60 seconds while the panel is open so Orca keeps its worker running, ignores rejected requests for the next tick, and clears the interval through `ctx.subscriptions` when the panel closes; the panel body is still the placeholder heading.
 
 ## 4. Data Stores
 
@@ -199,6 +200,7 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 - `/api/open` is refused under `npm run dev:web`, because the page origin is the Vite server.
 - Orca panel document bodies cut at 64 KiB (character and line boundary) and report `truncated`.
 - Orca plugin OpenCode prompt delivery waits 5 s after the agent is listed `done`, then sends only if it is still `done`, and gives up if it is not listed within 30 s; a slower start needs the user or a manual prompt. An unseen missing agent run also holds the launch guard for 60 s.
+- Orca stops an idle plugin worker after 5 minutes without a host call, event, panel request or post (seen as 300 seconds in Orca 1.4.323 and not documented), which would stop the file watcher while the panel is open. The open panel keeps it alive by requesting `plans.view` every 60 seconds in `setup`; that interval ends when the panel closes, letting the worker stop.
 
 ## 10. Project Identification
 
