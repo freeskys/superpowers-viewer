@@ -37,8 +37,8 @@ superpowers-viewer/
 │       ├── protocol.ts     # PluginRequests and plans.changed panel event types
 │       ├── worker.ts       # Orca worker: plans.* handlers, workspace/agent events, error mapping, dispose
 │       ├── worker.test.ts  # Worker tests over orca/testing mockHost and mountWorker (`orca plugin test`)
-│       ├── panel.tsx       # Components panel heading, plus the 60-second plans.view request that keeps the worker running
-│       ├── panel.test.tsx  # Panel tests over orca/testing mount and mock timers (`orca plugin test`)
+│       ├── panel.tsx       # List, document, confirmation and started views; numbered plans requests; 60-second plans.view keepalive
+│       ├── panel.test.tsx  # Panel tests over orca/testing mount, mockHost and mock timers (`orca plugin test`)
 │       └── shared/         # Generated copies of src/docs.ts and src/status.ts (`npm run sync:orca`)
 ├── test/                   # node:test suites, run against compiled dist/test
 │   ├── fixture.ts          # makeRepo(): temp repo with one doc per status
@@ -133,7 +133,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 - `clip` cuts documents over `MARKDOWN_LIMIT` (64 KiB) at a character and line boundary and sets `truncated`.
 - `actionFor` wraps `primaryAction` and returns `null` for a done plan. `model.ts` imports only pure `status.ts`, so the panel can use it.
 - `worker.ts` default-exports `activate(orca)`, which builds `createPlans` over a `PlansHost` backed by `orca.host.call`, `orca.storage`, `Date.now`/`setTimeout` and `orca.panels.post('plans.changed', {})`. It registers `plans.view`, `plans.body`, `plans.prompt`, `plans.launch`, `plans.open` and `plans.terminal`; every input field must be a string (`invalid_params`). `PlansError` codes and messages pass through; any other failure becomes `action_failed` with its message, not a stack trace. `workspace.changed` and `agent.status.changed` post `plans.changed`; the agent handler awaits `agentChanged` inside a catch so a storage or host failure never stops the worker and still posts. `deactivate()` calls the plans `dispose()`; `protocol.ts` declares the request and panel event contract.
-- `panel.tsx` exports `setup(ctx)`, which requests `plans.view` every 60 seconds while the panel is open so Orca keeps its worker running, ignores rejected requests for the next tick, and clears the interval through `ctx.subscriptions` when the panel closes; the panel body is still the placeholder heading.
+- `panel.tsx` has four atom-driven views: list (workspace name/branch, filter `Input`, one `Collapsible` per non-empty status with Done folded by default, `ListItem` showing title, kinds, plan `done/total steps` and the run label where `idle` has none), document (`All plans`, `Open in editor`, `Tabs` for a group with several docs, `Markdown` or the truncation note, and the main action `Execute plan` / `Create plan` / `Open plan`, replaced by `Show terminal` while a run is not `idle`), confirmation (agent `Select`, fixed workspace, prompt in `CodeView`, `Cancel`, `Start <agent>` disabled while launching), and started (`<Agent> started` or the `not-started` message, `Show terminal`, `Back to the document`). Every `plans.view` and `plans.body` request is numbered and answers that are not the latest are dropped. `plans.changed` and the 60-second keepalive reload the view: a same-workspace refresh keeps the filter, folds, open document, chosen agent and open confirmation, reloads the open body, and returns to the list if that document is gone; a changed or missing workspace clears document and confirmation; a failed refresh keeps a list already shown, while only an initial failure shows the error with `Try again`. `setup(ctx)` installs the keepalive interval and `plans.changed` subscription and clears both through `ctx.subscriptions` when the panel closes.
 
 ## 4. Data Stores
 
