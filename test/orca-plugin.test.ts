@@ -74,11 +74,16 @@ function manualClock(start = 1_000_000): Clock & { set(at: number): void; advanc
   };
 }
 
-function fakeHost(init: { context: Context | null; workspaces?: WorkspaceRow[]; agents?: AgentRow[]; clock?: Clock }) {
+function fakeHost(init: {
+  context: Context | null;
+  workspaces?: WorkspaceRow[];
+  agents?: Record<string, AgentRow[]>;
+  clock?: Clock;
+}) {
   const state = {
     context: init.context,
     workspaces: init.workspaces ?? [],
-    agents: init.agents ?? [],
+    agents: init.agents ?? ({} as Record<string, AgentRow[]>),
     calls: [] as { method: string; params?: object }[],
     changed: 0,
     values: new Map<string, unknown>(),
@@ -94,7 +99,10 @@ function fakeHost(init: { context: Context | null; workspaces?: WorkspaceRow[]; 
       state.calls.push({ method, params });
       if (method === 'workspace.readContext') return state.context;
       if (method === 'workspace.list') return { workspaces: state.workspaces, truncated: false };
-      if (method === 'agents.list') return { agents: state.agents };
+      if (method === 'agents.list') {
+        const workspaceId = (params as { workspaceId?: string } | undefined)?.workspaceId ?? state.context?.workspaceId;
+        return { agents: workspaceId ? (state.agents[workspaceId] ?? []) : [] };
+      }
       if (method === 'agent.launch') {
         if (state.launchError) throw state.launchError;
         return { terminalId: `term-${++state.terminals}` };
@@ -127,6 +135,19 @@ async function waitFor(check: () => boolean, ms = 3000): Promise<void> {
   }
 }
 
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+function agentRow(over: Partial<AgentRow> = {}): AgentRow {
+  return {
+    terminalId: 'term-1',
+    title: null,
+    agent: 'opencode',
+    state: 'done',
+    stateStartedAt: 0,
+    ...over,
+  };
+}
+
 // Holds the first workspace.list call until release() so two view() calls can be overlapped.
 function gateFirstList(host: PlansHost) {
   const base = host.call.bind(host);
@@ -156,8 +177,7 @@ test('view lists the focused workspace', async () => {
   const plans = createPlans(host);
   try {
     const view = await plans.view();
-    assert.equal(view.state, 'ready');
-    if (view.state !== 'ready') return;
+    assert.ok(view.state === 'ready');
     assert.deepEqual(view.workspace, { id: 'w1', name: 'Repo 1', branch: 'main' });
     assert.equal(view.docs.length, 4);
     assert.ok(view.docs.every((doc) => doc.body === ''));
@@ -199,8 +219,8 @@ test('view refuses remote workspaces', async () => {
     const plans = createPlans(host);
     try {
       const view = await plans.view();
-      assert.equal(view.state, 'remote');
-      if (view.state === 'remote') assert.equal(view.name, 'Repo 1');
+      assert.ok(view.state === 'remote');
+      assert.equal(view.name, 'Repo 1');
     } finally {
       plans.dispose();
     }
@@ -234,8 +254,8 @@ test('view reports file changes for one workspace', async () => {
 
     state.context = context('w2');
     const moved = await plans.view();
-    assert.equal(moved.state, 'ready');
-    if (moved.state === 'ready') assert.equal(moved.workspace.id, 'w2');
+    assert.ok(moved.state === 'ready');
+    assert.equal(moved.workspace.id, 'w2');
 
     fs.appendFileSync(path.join(a, 'docs/superpowers/plans/2026-01-02-beta.md'), '\nmore\n');
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -259,12 +279,12 @@ test('an older view does not replace the watcher of a newer workspace', async ()
     await gate.held;
     state.context = context('w2');
     const newer = await plans.view();
-    assert.equal(newer.state, 'ready');
-    if (newer.state === 'ready') assert.equal(newer.workspace.id, 'w2');
+    assert.ok(newer.state === 'ready');
+    assert.equal(newer.workspace.id, 'w2');
     gate.release();
     const old = await older;
-    assert.equal(old.state, 'ready');
-    if (old.state === 'ready') assert.equal(old.workspace.id, 'w1');
+    assert.ok(old.state === 'ready');
+    assert.equal(old.workspace.id, 'w1');
 
     await new Promise((resolve) => setTimeout(resolve, 100)); // macOS FSEvents needs a moment to arm
     fs.appendFileSync(path.join(b, 'docs/superpowers/plans/2026-01-02-beta.md'), '\nmore\n');
@@ -532,37 +552,42 @@ test('runs follow the agent', async () => {
   try {
     await plans.launch('w1', alphaPath, 'claude');
 
-    state.agents = [row({ state: 'working' })];
+    state.agents.w1 = [row({ state: 'working' })];
     let view = await plans.view();
-    assert.equal(view.state, 'ready');
-    if (view.state === 'ready')
-      assert.deepEqual(view.runs[alphaPath], { agent: 'claude', state: 'working', terminalId: 'term-1' });
+    assert.ok(view.state === 'ready');
+    assert.deepEqual(view.runs[alphaPath], { agent: 'claude', state: 'working', terminalId: 'term-1' });
     await assert.rejects(plans.launch('w1', alphaPath, 'claude'), conflict);
 
-    state.agents = [row({ state: 'blocked' })];
+    state.agents.w1 = [row({ state: 'blocked' })];
     view = await plans.view();
-    if (view.state === 'ready') assert.equal(view.runs[alphaPath].state, 'needs-you');
-    state.agents = [row({ state: 'waiting' })];
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'needs-you');
+    state.agents.w1 = [row({ state: 'waiting' })];
     view = await plans.view();
-    if (view.state === 'ready') assert.equal(view.runs[alphaPath].state, 'needs-you');
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'needs-you');
 
-    state.agents = [row({ state: 'done', stateStartedAt: t0 })];
+    state.agents.w1 = [row({ state: 'done', stateStartedAt: t0 })];
     clock.set(t0 + 9_000);
     view = await plans.view();
-    if (view.state === 'ready') assert.equal(view.runs[alphaPath].state, 'working');
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'working');
     clock.set(t0 + 11_000);
     view = await plans.view();
-    if (view.state === 'ready') assert.equal(view.runs[alphaPath].state, 'idle');
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'idle');
 
     const relaunched = await plans.launch('w1', alphaPath, 'claude');
     assert.equal(relaunched.terminalId, 'term-2');
 
-    state.agents = [row({ terminalId: 'term-2', state: 'working' })];
+    state.agents.w1 = [row({ terminalId: 'term-2', state: 'working' })];
     view = await plans.view();
-    if (view.state === 'ready') assert.equal(view.runs[alphaPath].state, 'working');
-    state.agents = [];
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'working');
+    state.agents.w1 = [];
     view = await plans.view();
-    if (view.state === 'ready') assert.equal(view.runs[alphaPath], undefined);
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath], undefined);
     const stored = state.values.get('runs') as Record<string, unknown>;
     assert.ok(!(alphaPath in stored));
   } finally {
@@ -579,7 +604,9 @@ test('OpenCode gets its prompt once it is ready', async () => {
     context: context(),
     workspaces: [workspace(root)],
     clock,
-    agents: [{ terminalId: 'term-1', title: null, agent: 'opencode', state: 'done', stateStartedAt: start }],
+    agents: {
+      w1: [{ terminalId: 'term-1', title: null, agent: 'opencode', state: 'done', stateStartedAt: start }],
+    },
   });
   const plans = createPlans(host);
   try {
@@ -632,40 +659,37 @@ test('a starting agent is not finished', async () => {
   try {
     await plans.launch('w1', alphaPath, 'claude');
     await plans.launch('w1', betaPath, 'claude');
-    state.agents = [{ terminalId: 'term-1', title: null, agent: 'claude', state: 'done', stateStartedAt: t0 }];
+    state.agents.w1 = [{ terminalId: 'term-1', title: null, agent: 'claude', state: 'done', stateStartedAt: t0 }];
 
     clock.set(t0 + 29_000);
     let view = await plans.view();
-    assert.equal(view.state, 'ready');
-    if (view.state === 'ready') {
-      assert.equal(view.runs[alphaPath].state, 'starting');
-      assert.equal(view.runs[betaPath].state, 'starting');
-    }
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'starting');
+    assert.equal(view.runs[betaPath].state, 'starting');
 
     clock.set(t0 + 31_000);
     view = await plans.view();
-    if (view.state === 'ready') {
-      assert.equal(view.runs[alphaPath].state, 'not-started');
-      assert.equal(view.runs[betaPath].state, 'starting');
-    }
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'not-started');
+    assert.equal(view.runs[betaPath].state, 'starting');
 
     clock.set(t0 + 59_000);
     view = await plans.view();
-    if (view.state === 'ready') assert.equal(view.runs[betaPath].state, 'starting');
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[betaPath].state, 'starting');
 
     clock.set(t0 + 61_000);
     view = await plans.view();
-    if (view.state === 'ready') {
-      assert.equal(view.runs[betaPath], undefined);
-      assert.equal(view.runs[alphaPath].state, 'not-started');
-    }
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[betaPath], undefined);
+    assert.equal(view.runs[alphaPath].state, 'not-started');
 
     const launched = await plans.launch('w1', betaPath, 'claude');
     await plans.agentChanged(launched.terminalId, 'working');
     const seenRuns = state.values.get('runs') as Record<string, { seen: boolean }>;
     assert.equal(seenRuns[betaPath].seen, true);
 
-    state.agents.push({
+    state.agents.w1.push({
       terminalId: launched.terminalId,
       title: null,
       agent: 'claude',
@@ -674,10 +698,12 @@ test('a starting agent is not finished', async () => {
     });
     clock.set(t0 + 61_000 + 9_000);
     view = await plans.view();
-    if (view.state === 'ready') assert.equal(view.runs[betaPath].state, 'working');
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[betaPath].state, 'working');
     clock.set(t0 + 61_000 + 11_000);
     view = await plans.view();
-    if (view.state === 'ready') assert.equal(view.runs[betaPath].state, 'idle');
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[betaPath].state, 'idle');
   } finally {
     plans.dispose();
   }
@@ -701,11 +727,9 @@ test('same filename in two repositories', async () => {
   try {
     const first = await plans.launch('w1', aPlan, 'claude');
     const view = await plans.view();
-    assert.equal(view.state, 'ready');
-    if (view.state === 'ready') {
-      assert.ok(view.runs[aPlan]);
-      assert.equal(view.runs[bPlan], undefined);
-    }
+    assert.ok(view.state === 'ready');
+    assert.ok(view.runs[aPlan]);
+    assert.equal(view.runs[bPlan], undefined);
     const second = await plans.launch('w1', bPlan, 'claude');
     assert.notEqual(first.terminalId, second.terminalId);
     assert.equal(state.calls.filter((c) => c.method === 'agent.launch').length, 2);
@@ -723,8 +747,8 @@ test('bad stored data is ignored', async () => {
   const plans = createPlans(host);
   try {
     const view = await plans.view();
-    assert.equal(view.state, 'ready');
-    if (view.state === 'ready') assert.deepEqual(view.runs, {});
+    assert.ok(view.state === 'ready');
+    assert.deepEqual(view.runs, {});
     assert.equal((await plans.prompt('w1', alphaPath)).agent, 'claude');
   } finally {
     plans.dispose();
@@ -753,5 +777,393 @@ test('openInEditor passes a relative path and showTerminal focuses the run', asy
     await assert.rejects(plans.showTerminal('/elsewhere/plan.md'), invalidParams);
   } finally {
     plans.dispose();
+  }
+});
+
+test('OpenCode prompt reaches a launch after focus moves to another workspace', async () => {
+  const a = makeRepo();
+  const b = makeRepo();
+  const alphaPath = alphaOf(a);
+  const clock = manualClock(5_000_000);
+  const start = clock.now();
+  const { host, state } = fakeHost({
+    context: context('w1'),
+    workspaces: [workspace(a, { id: 'w1' }), workspace(b, { id: 'w2', name: 'Repo 2' })],
+    clock,
+    agents: {
+      w1: [agentRow({ terminalId: 'term-1', state: 'done', stateStartedAt: start })],
+      w2: [],
+    },
+  });
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held: () => void = () => {};
+  const heldList = new Promise<void>((resolve) => {
+    held = resolve;
+  });
+  const baseCall = host.call.bind(host);
+  let gated = false;
+  host.call = async (method, params) => {
+    if (method === 'agents.list' && !gated) {
+      gated = true;
+      held();
+      await gate;
+    }
+    return baseCall(method, params);
+  };
+  const plans = createPlans(host);
+  try {
+    const { prompt } = await plans.prompt('w1', alphaPath);
+    const launched = await plans.launch('w1', alphaPath, 'opencode');
+    await heldList;
+    state.context = context('w2');
+    release();
+    await flush();
+    const sends = state.calls.filter((c) => c.method === 'terminal.sendText');
+    assert.equal(sends.length, 1);
+    assert.deepEqual(sends[0].params, { terminalId: launched.terminalId, text: prompt, enter: true });
+    const lists = state.calls.filter((c) => c.method === 'agents.list');
+    assert.ok(lists.length >= 1);
+    assert.ok(lists.every((c) => (c.params as { workspaceId?: string } | undefined)?.workspaceId === 'w1'));
+  } finally {
+    release();
+    plans.dispose();
+  }
+});
+
+test('OpenCode keeps polling after a failed agents.list', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const clock = manualClock(6_000_000);
+  const start = clock.now();
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: start })] },
+  });
+  const baseCall = host.call.bind(host);
+  let lists = 0;
+  host.call = async (method, params) => {
+    if (method === 'agents.list') {
+      lists += 1;
+      state.calls.push({ method, params });
+      if (lists === 1) throw new Error('temporary listing failure');
+      return { agents: state.agents.w1 };
+    }
+    return baseCall(method, params);
+  };
+  const plans = createPlans(host);
+  try {
+    await plans.launch('w1', alphaPath, 'opencode');
+    await flush();
+    assert.ok(lists >= 2);
+    assert.equal(state.calls.filter((c) => c.method === 'terminal.sendText').length, 1);
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('OpenCode stops polling at the deadline when listings keep failing', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const clock = manualClock(6_500_000);
+  const start = clock.now();
+  const { host, state } = fakeHost({ context: context(), workspaces: [workspace(root)], clock });
+  const baseCall = host.call.bind(host);
+  let lists = 0;
+  host.call = async (method, params) => {
+    if (method === 'agents.list') {
+      lists += 1;
+      state.calls.push({ method, params });
+      throw new Error('listing stays broken');
+    }
+    return baseCall(method, params);
+  };
+  const plans = createPlans(host);
+  try {
+    await plans.launch('w1', alphaPath, 'opencode');
+    await flush();
+    assert.ok(lists >= 2);
+    assert.equal(clock.now(), start + 30_000);
+    assert.equal(state.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('OpenCode ignores a listing that returns after the deadline', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const clock = manualClock(7_000_000);
+  const start = clock.now();
+  const { host, state } = fakeHost({ context: context(), workspaces: [workspace(root)], clock });
+  const baseCall = host.call.bind(host);
+  let lists = 0;
+  host.call = async (method, params) => {
+    if (method === 'agents.list') {
+      lists += 1;
+      state.calls.push({ method, params });
+      clock.set(start + 31_000);
+      return { agents: [agentRow({ state: 'done', stateStartedAt: start })] };
+    }
+    return baseCall(method, params);
+  };
+  const plans = createPlans(host);
+  try {
+    await plans.launch('w1', alphaPath, 'opencode');
+    await flush();
+    assert.equal(lists, 1);
+    assert.equal(clock.now(), start + 31_000);
+    assert.equal(state.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('OpenCode sends only if the agent is still done after the wait', async () => {
+  const outcomes = ['working', 'waiting', 'blocked', 'gone', 'error'] as const;
+  for (const outcome of outcomes) {
+    const root = makeRepo();
+    const alphaPath = alphaOf(root);
+    const clock = manualClock(8_000_000);
+    const start = clock.now();
+    const { host, state } = fakeHost({ context: context(), workspaces: [workspace(root)], clock });
+    const baseCall = host.call.bind(host);
+    let lists = 0;
+    const done = agentRow({ state: 'done', stateStartedAt: start });
+    host.call = async (method, params) => {
+      if (method === 'agents.list') {
+        lists += 1;
+        state.calls.push({ method, params });
+        if (lists === 1) return { agents: [done] };
+        if (outcome === 'error') throw new Error('second listing failed');
+        if (outcome === 'gone') return { agents: [] };
+        return { agents: [{ ...done, state: outcome }] };
+      }
+      return baseCall(method, params);
+    };
+    const plans = createPlans(host);
+    try {
+      await plans.launch('w1', alphaPath, 'opencode');
+      await flush();
+      assert.equal(lists, 2, outcome);
+      assert.equal(clock.now(), start + 5_000, outcome);
+      assert.equal(state.calls.filter((c) => c.method === 'terminal.sendText').length, 0, outcome);
+    } finally {
+      plans.dispose();
+    }
+  }
+});
+
+test('OpenCode sends at most once and never after dispose', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const clock = manualClock(9_000_000);
+  const start = clock.now();
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: start })] },
+  });
+  const baseCall = host.call.bind(host);
+  let attempts = 0;
+  host.call = async (method, params) => {
+    if (method === 'terminal.sendText') {
+      attempts += 1;
+      state.calls.push({ method, params });
+      throw new Error('terminal closed');
+    }
+    return baseCall(method, params);
+  };
+  const plans = createPlans(host);
+  try {
+    await plans.launch('w1', alphaPath, 'opencode');
+    await flush();
+    assert.equal(attempts, 1);
+    assert.equal(clock.now(), start + 5_000);
+  } finally {
+    plans.dispose();
+  }
+
+  const other = makeRepo();
+  const otherPath = alphaOf(other);
+  let releaseWait: () => void = () => {};
+  const waitGate = new Promise<void>((resolve) => {
+    releaseWait = resolve;
+  });
+  let waits = 0;
+  const waitClock: Clock = {
+    now: () => 10_000_000,
+    wait: () => {
+      waits += 1;
+      return waitGate;
+    },
+  };
+  const { host: otherHost, state: otherState } = fakeHost({
+    context: context(),
+    workspaces: [workspace(other)],
+    clock: waitClock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: 10_000_000 })] },
+  });
+  const otherPlans = createPlans(otherHost);
+  try {
+    await otherPlans.launch('w1', otherPath, 'opencode');
+    await flush();
+    assert.ok(waits >= 1);
+    otherPlans.dispose();
+    releaseWait();
+    await flush();
+    assert.equal(otherState.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
+  } finally {
+    otherPlans.dispose();
+  }
+});
+
+test('a failed run write after launch keeps the run in memory', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const clock = manualClock(11_000_000);
+  const start = clock.now();
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: start })] },
+  });
+  let failNextRuns = false;
+  let runsFailures = 0;
+  const baseSet = host.set.bind(host);
+  host.set = async (key, value) => {
+    if (key === 'runs' && failNextRuns) {
+      failNextRuns = false;
+      runsFailures += 1;
+      throw new Error('storage unavailable');
+    }
+    return baseSet(key, value);
+  };
+  const baseCall = host.call.bind(host);
+  host.call = async (method, params) => {
+    const result = await baseCall(method, params);
+    if (method === 'agent.launch') failNextRuns = true;
+    return result;
+  };
+  const plans = createPlans(host);
+  try {
+    const launched = await plans.launch('w1', alphaPath, 'opencode');
+    assert.equal(launched.terminalId, 'term-1');
+    assert.equal(runsFailures, 1);
+    await flush();
+    assert.equal(state.calls.filter((c) => c.method === 'terminal.sendText').length, 1);
+    const before = state.values.get('runs') as Record<string, { terminalId: string | null }>;
+    assert.equal(before[alphaPath].terminalId, null);
+
+    state.agents.w1 = [agentRow({ terminalId: 'term-1', state: 'working', stateStartedAt: start })];
+    clock.set(start + 61_000);
+    await assert.rejects(plans.launch('w1', alphaPath, 'opencode'), conflict);
+    assert.equal(state.calls.filter((c) => c.method === 'agent.launch').length, 1);
+
+    const view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath]?.state, 'working');
+    const after = state.values.get('runs') as Record<string, { terminalId: string | null; seen: boolean }>;
+    assert.equal(after[alphaPath].terminalId, 'term-1');
+    assert.equal(after[alphaPath].seen, true);
+  } finally {
+    plans.dispose();
+  }
+});
+
+test('an early working event marks the launched run as seen', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const clock = manualClock(12_000_000);
+  const start = clock.now();
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+  });
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started: () => void = () => {};
+  const launchStarted = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const baseCall = host.call.bind(host);
+  host.call = async (method, params) => {
+    if (method === 'agent.launch') {
+      started();
+      await gate;
+    }
+    return baseCall(method, params);
+  };
+  const plans = createPlans(host);
+  try {
+    const pending = plans.launch('w1', alphaPath, 'claude');
+    await launchStarted;
+    await plans.agentChanged('term-1', 'working');
+    release();
+    const launched = await pending;
+    assert.equal(launched.terminalId, 'term-1');
+
+    state.agents.w1 = [
+      agentRow({ terminalId: 'term-1', agent: 'claude', state: 'done', stateStartedAt: start + 20_000 }),
+    ];
+    clock.set(start + 31_000);
+    const view = await plans.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'idle');
+  } finally {
+    release();
+    plans.dispose();
+  }
+});
+
+test('a restarted worker does not resend an OpenCode prompt', async () => {
+  const root = makeRepo();
+  const alphaPath = alphaOf(root);
+  const start = 13_000_000;
+  let time = start;
+  const clock: Clock = {
+    now: () => time,
+    wait: () => new Promise<void>(() => {}),
+  };
+  const { host, state } = fakeHost({
+    context: context(),
+    workspaces: [workspace(root)],
+    clock,
+    agents: { w1: [agentRow({ state: 'done', stateStartedAt: start })] },
+  });
+  const first = createPlans(host);
+  const launched = await first.launch('w1', alphaPath, 'opencode');
+  first.dispose();
+  await flush();
+  assert.equal(launched.terminalId, 'term-1');
+  assert.equal(state.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
+
+  const second = createPlans(host);
+  try {
+    time = start + 31_000;
+    let view = await second.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath]?.state, 'not-started');
+    await flush();
+    assert.equal(state.calls.filter((c) => c.method === 'terminal.sendText').length, 0);
+
+    state.agents.w1 = [];
+    time = start + 61_000;
+    view = await second.view();
+    assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath], undefined);
+    const relaunched = await second.launch('w1', alphaPath, 'opencode');
+    assert.equal(relaunched.terminalId, 'term-2');
+  } finally {
+    second.dispose();
   }
 });

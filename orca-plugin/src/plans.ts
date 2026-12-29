@@ -122,8 +122,8 @@ function readRuns(value: unknown): StoredRuns {
   return runs;
 }
 
-async function listAgents(host: PlansHost): Promise<AgentRow[]> {
-  const result = (await host.call('agents.list')) as { agents?: unknown } | null;
+async function listAgents(host: PlansHost, workspaceId: string): Promise<AgentRow[]> {
+  const result = (await host.call('agents.list', { workspaceId })) as { agents?: unknown } | null;
   return Array.isArray(result?.agents) ? (result.agents as AgentRow[]) : [];
 }
 
@@ -193,6 +193,8 @@ export function createPlans(host: PlansHost): {
   let request = 0; // only the latest view() or dispose() may touch the watcher
   let alive = true;
   const pending = new Set<string>();
+  const earlySeen = new Set<string>(); // terminal ids reported active before agent.launch returns
+  const memoryRuns: StoredRuns = {}; // launched runs held here until a storage write succeeds
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const next = chain.then(fn);
@@ -213,23 +215,64 @@ export function createPlans(host: PlansHost): {
     stop = null;
     watched = null;
   };
-  const deliverOpencode = async (terminalId: string, prompt: string, startedAt: number): Promise<void> => {
+  const loadRuns = async (): Promise<StoredRuns> => {
+    const runs = readRuns(await host.get('runs'));
+    for (const [docPath, run] of Object.entries(memoryRuns)) runs[docPath] = { ...run };
+    return runs;
+  };
+  const saveRuns = async (runs: StoredRuns): Promise<boolean> => {
+    for (const docPath of Object.keys(memoryRuns)) {
+      if (docPath in runs) memoryRuns[docPath] = { ...runs[docPath] };
+      else delete memoryRuns[docPath];
+    }
+    try {
+      await host.set('runs', runs);
+      for (const docPath of Object.keys(memoryRuns)) delete memoryRuns[docPath];
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const deliverOpencode = async (
+    workspaceId: string,
+    terminalId: string,
+    prompt: string,
+    startedAt: number,
+  ): Promise<void> => {
     const deadline = startedAt + START_TIMEOUT_MS;
     try {
       while (alive && host.now() < deadline) {
-        const agents = await listAgents(host);
-        if (!alive) return;
-        const row = agents.find((agent) => agent.terminalId === terminalId);
+        let agents: AgentRow[] | null = null;
+        try {
+          agents = await listAgents(host, workspaceId);
+        } catch {
+          // A listing failure is retried until the deadline.
+        }
+        if (!alive || host.now() >= deadline) return;
+        const row = agents?.find((agent) => agent.terminalId === terminalId);
         if (row?.state === 'done') {
           await host.wait(OPENCODE_DELAY_MS);
           if (!alive) return;
-          await host.call('terminal.sendText', { terminalId, text: prompt, enter: true });
+          let after: AgentRow[] | null = null;
+          try {
+            after = await listAgents(host, workspaceId);
+          } catch {
+            return;
+          }
+          if (!alive) return;
+          const still = after.find((agent) => agent.terminalId === terminalId);
+          if (still?.state !== 'done') return;
+          try {
+            await host.call('terminal.sendText', { terminalId, text: prompt, enter: true });
+          } catch {
+            // One attempt only; the prompt is never resent.
+          }
           return;
         }
         await host.wait(AGENT_POLL_MS);
       }
     } catch {
-      // Prompt delivery makes one attempt and is never retried.
+      // Prompt delivery stops quietly if a host call is aborted.
     }
   };
 
@@ -251,26 +294,27 @@ export function createPlans(host: PlansHost): {
       }));
       const runs: Record<string, Run> = {};
       await serial(async () => {
-        const stored = readRuns(await host.get('runs'));
+        const stored = await loadRuns();
         const mineRuns = Object.keys(stored).filter((docPath) => stored[docPath].workspaceId === workspace.id);
-        if (!mineRuns.length) return;
-        const agents = await listAgents(host);
-        const now = host.now();
         let dirty = false;
-        for (const docPath of mineRuns) {
-          const run = stored[docPath];
-          const row = run.terminalId === null ? undefined : agents.find((a) => a.terminalId === run.terminalId);
-          const before = run.seen;
-          const state = settleRun(run, row, now);
-          if (state === null) {
-            delete stored[docPath];
-            dirty = true;
-          } else {
-            if (run.seen !== before) dirty = true;
-            runs[docPath] = { agent: run.agent, state, terminalId: run.terminalId };
+        if (mineRuns.length) {
+          const agents = await listAgents(host, workspace.id);
+          const now = host.now();
+          for (const docPath of mineRuns) {
+            const run = stored[docPath];
+            const row = run.terminalId === null ? undefined : agents.find((a) => a.terminalId === run.terminalId);
+            const before = run.seen;
+            const state = settleRun(run, row, now);
+            if (state === null) {
+              delete stored[docPath];
+              dirty = true;
+            } else {
+              if (run.seen !== before) dirty = true;
+              runs[docPath] = { agent: run.agent, state, terminalId: run.terminalId };
+            }
           }
         }
-        if (dirty) await host.set('runs', stored);
+        if (dirty || Object.keys(memoryRuns).length > 0) await saveRuns(stored);
       });
       return {
         state: 'ready',
@@ -306,27 +350,30 @@ export function createPlans(host: PlansHost): {
         const text = launchPrompt(doc, relative(workspace.path, doc.path), doc.path);
         let stored: StoredRun = { agent, workspaceId, terminalId: null, startedAt: 0, seen: false };
         await serial(async () => {
-          const runs = readRuns(await host.get('runs'));
+          const runs = await loadRuns();
           const existing = runs[path];
           if (existing) {
-            const agents = existing.terminalId === null ? [] : await listAgents(host);
+            const agents = existing.terminalId === null ? [] : await listAgents(host, existing.workspaceId);
             const row =
               existing.terminalId === null
                 ? undefined
                 : agents.find((candidate) => candidate.terminalId === existing.terminalId);
-            const before = existing.seen;
             const state = settleRun(existing, row, host.now());
             if (state === null) {
               delete runs[path];
             } else if (state !== 'idle') {
-              if (existing.seen !== before) await host.set('runs', runs);
               throw new PlansError('conflict', 'This document already has an agent starting or running.');
             }
           }
           stored = { agent, workspaceId, terminalId: null, startedAt: host.now(), seen: false };
           runs[path] = stored;
-          await host.set('agent', agent);
-          await host.set('runs', runs);
+          memoryRuns[path] = { ...stored };
+          try {
+            await host.set('agent', agent);
+          } catch {
+            // Remembering the agent choice is best-effort; it must not block a launch.
+          }
+          await saveRuns(runs);
         });
         let terminalId: string;
         try {
@@ -336,22 +383,27 @@ export function createPlans(host: PlansHost): {
           terminalId = result.terminalId;
         } catch (error) {
           await serial(async () => {
-            const runs = readRuns(await host.get('runs'));
+            const runs = await loadRuns();
             const current = runs[path];
             if (current && current.startedAt === stored.startedAt && current.terminalId === null) delete runs[path];
-            await host.set('runs', runs);
+            await saveRuns(runs);
           });
           throw new PlansError('action_failed', errorText(error));
         }
         await serial(async () => {
-          const runs = readRuns(await host.get('runs'));
-          runs[path] = { ...(runs[path] ?? stored), terminalId };
-          await host.set('runs', runs);
+          const runs = await loadRuns();
+          const current = runs[path] ?? stored;
+          const early = earlySeen.delete(terminalId);
+          const updated = { ...current, terminalId, seen: current.seen || early };
+          runs[path] = updated;
+          memoryRuns[path] = { ...updated };
+          await saveRuns(runs);
         });
-        if (agent === 'opencode') void deliverOpencode(terminalId, text, stored.startedAt);
+        if (agent === 'opencode') void deliverOpencode(workspaceId, terminalId, text, stored.startedAt);
         return { terminalId };
       } finally {
         pending.delete(path);
+        if (pending.size === 0) earlySeen.clear();
       }
     },
 
@@ -362,7 +414,7 @@ export function createPlans(host: PlansHost): {
     },
 
     async showTerminal(path) {
-      const runs = await serial(async () => readRuns(await host.get('runs')));
+      const runs = await serial(() => loadRuns());
       const run = runs[path];
       if (!run) throw new PlansError('invalid_params', 'No terminal is recorded for that document.');
       if (!run.terminalId) throw new PlansError('conflict', 'The agent terminal is not ready yet.');
@@ -373,15 +425,20 @@ export function createPlans(host: PlansHost): {
       if (!terminalId) return;
       if (state !== 'working' && state !== 'blocked' && state !== 'waiting') return;
       await serial(async () => {
-        const runs = readRuns(await host.get('runs'));
+        const runs = await loadRuns();
         let dirty = false;
+        let matched = false;
         for (const run of Object.values(runs)) {
-          if (run.terminalId === terminalId && !run.seen) {
-            run.seen = true;
-            dirty = true;
+          if (run.terminalId === terminalId) {
+            matched = true;
+            if (!run.seen) {
+              run.seen = true;
+              dirty = true;
+            }
           }
         }
-        if (dirty) await host.set('runs', runs);
+        if (!matched && pending.size > 0) earlySeen.add(terminalId);
+        if (dirty) await saveRuns(runs);
       });
     },
 
