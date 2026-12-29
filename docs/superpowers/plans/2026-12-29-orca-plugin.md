@@ -1,6 +1,6 @@
 # Orca Plugin Implementation Plan
 
-> **Status: IN PROGRESS.** Tasks 0 to 2 done on `orca-plugin`; nothing merged to `main`.
+> **Status: IN PROGRESS.** Tasks 0 to 3 done on `orca-plugin`; nothing merged to `main`.
 
 > **For agentic workers:** This repository's owner runs multi-task plans through Orca orchestration (one executor per task, then a fresh reviewer from another vendor). That replaces the default Superpowers execution skill. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -236,7 +236,7 @@ agentChanged(terminalId: string | undefined, state: string): Promise<void>; // m
 
 - Storage keys: `agent` (an `AgentId`) and `runs`, a `Record<string, { agent: AgentId; workspaceId: string; terminalId: string | null; startedAt: number; seen: boolean }>`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test                                          | Assertions                                                                                                                                       |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -252,8 +252,8 @@ agentChanged(terminalId: string | undefined, state: string): Promise<void>; // m
 | `same filename in two repositories`           | In a folder workspace with `a/` and `b/`, a run on `a`'s plan leaves `b`'s plan launchable                                                       |
 | `bad stored data is ignored`                  | `runs: 'junk'` and `agent: 'gemini'` give no runs and `claude`                                                                                   |
 
-- [ ] **Step 2:** Run `npm test`. Expected: the compile fails because `launch` is missing.
-- [ ] **Step 3: Implement.** Add the path to an in-memory `Set` before the first `await`, and store the run before calling `agent.launch`; remove both if it fails. `view()` settles stored runs of the focused workspace against `agents.list`:
+- [x] **Step 2:** Run `npm test`. Expected: the compile fails because `launch` is missing.
+- [x] **Step 3: Implement.** Add the path to an in-memory `Set` before the first `await`, and store the run before calling `agent.launch`; remove both if it fails. `view()` settles stored runs of the focused workspace against `agents.list`:
 
 ```
 working             → 'working', seen = true
@@ -267,8 +267,8 @@ Only `idle` runs may be replaced by a new launch; every other state gives `confl
 
 `openInEditor` calls `editor.open` with a workspace-relative path. `showTerminal` calls `terminal.focus` with the stored run's id.
 
-- [ ] **Step 4:** Run all five checks. Expected: PASS.
-- [ ] **Step 5:** Commit as `feat: launch an agent on a plan from the Orca plugin`.
+- [x] **Step 4:** Run all five checks. Expected: PASS.
+- [x] **Step 5:** Commit as `feat: launch an agent on a plan from the Orca plugin`.
 
 ---
 
