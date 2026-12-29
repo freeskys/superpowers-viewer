@@ -13,6 +13,7 @@
 - 2026-12-29, agent: the minimum Orca version is 1.4.260. Why: agents.list needs its workspaceId parameter to read a workspace that is not focused.
 - 2026-12-29, agent: an OpenCode prompt that was not sent before a plugin restart is never sent later. Why: it could be typed twice.
 - 2026-12-29, agent: launch records live in memory, with a copy in plugin storage. Why: rereading storage at every step let one failed save leave a finished agent stuck as not started.
+- 2026-12-29, agent: the open panel asks for the plan list once a minute. Why: Orca stops an idle worker, and the file watcher with it, after about five minutes even while the panel is open.
 
 ## Known bugs
 
@@ -31,3 +32,4 @@
 ## Not checked
 
 - The full OpenCode launch, from Start to a working agent, has not run in Orca as one sequence.
+- Whether the panel still follows file changes after more than five quiet minutes in a running Orca.
