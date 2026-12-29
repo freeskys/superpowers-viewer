@@ -12,6 +12,7 @@
 - 2026-12-29, user: the plugin may type into terminals (terminal:send). Why: OpenCode does not reliably submit a prompt given at launch.
 - 2026-12-29, agent: the minimum Orca version is 1.4.260. Why: agents.list needs its workspaceId parameter to read a workspace that is not focused.
 - 2026-12-29, agent: an OpenCode prompt that was not sent before a plugin restart is never sent later. Why: it could be typed twice.
+- 2026-12-29, agent: launch records live in memory, with a copy in plugin storage. Why: rereading storage at every step let one failed save leave a finished agent stuck as not started.
 
 ## Known bugs
 
