@@ -131,6 +131,7 @@ Orca workspace/agent events ─┘        launch request ◀─────┘
 
 - The panel sends a workspace id, a document path and an agent name. The worker builds the prompt itself, and accepts only a path in the current `loadDocs` result and an agent from the fixed list.
 - The worker records a launch before calling `agent.launch` and refuses a second one for the same document. The record is kept in plugin storage, since Orca may stop an idle worker, and is removed if the launch fails.
+- If the plugin restarts before OpenCode has its prompt, the prompt is not sent. The panel shows "Not started", and closing that terminal makes Execute available again.
 - A launched agent may take a moment to appear in Orca's agent list. The record holds for 60 seconds before a missing agent counts as closed.
 
 | Permission        | Used for                                         |
@@ -155,7 +156,7 @@ A `trusted-worker` plugin runs as the user and is not sandboxed. The plugin's RE
 
 A throwaway plugin tested launching on 2026-12-29; the plan records the results. The OpenCode method worked in one terminal, for single-line and multi-line prompts. The 5-second wait is based on that test, so a slower start may still need the user, and the panel says so.
 
-The minimum Orca version is 1.4.259, the first release with host API 1.7, which `terminal.focus` needs. The installed version is 1.4.323.
+The minimum Orca version is 1.4.260, the first release with host API 1.10, which `agents.list` needs to read a workspace that is not focused. The installed version is 1.4.323.
 
 ## Documentation
 

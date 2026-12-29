@@ -8,13 +8,13 @@
 
 **Architecture:** A `trusted-worker` Orca plugin in `orca-plugin/`. `plans.ts` holds all logic behind a small host interface, so the existing `node:test` suite covers it without Orca. `worker.ts` connects it to Orca, and `panel.tsx` draws the views. The plugin ships generated copies of `src/docs.ts` and `src/status.ts`.
 
-**Tech Stack:** TypeScript, `node:test`, Orca plugin host API 1.7, Orca components panel (TSX).
+**Tech Stack:** TypeScript, `node:test`, Orca plugin host API 1.10, Orca components panel (TSX).
 
 **Spec:** `docs/superpowers/specs/2026-12-29-orca-plugin-design.md`
 
 ## Global Constraints
 
-- `engines.orca` is `>=1.4.259`; `manifestVersion` 2; `execution` `trusted-worker`; `pluginApi` 1.
+- `engines.orca` is `>=1.4.260`; `manifestVersion` 2; `execution` `trusted-worker`; `pluginApi` 1.
 - Capabilities are exactly `workspace:read`, `workspace:write`, `agent:read`, `agent:launch`, `terminal:send`, `storage:own`.
 - Agents are exactly Claude (`claude`), Codex (`codex`) and OpenCode (`opencode`), in that order, Claude first by default.
 - The plugin never writes to plans or specs, and never launches without the confirmation screen.
@@ -263,7 +263,7 @@ done, not seen      → 'not-started' once now - startedAt > 30_000, else 'start
 missing             → drop if seen, or once now - startedAt > 60_000; else 'starting'
 ```
 
-Only `idle` runs may be replaced by a new launch; every other state gives `conflict`. For OpenCode, `launch` returns once the terminal exists, and the prompt is delivered in the background. It is never resent.
+Only `idle` runs may be replaced by a new launch; every other state gives `conflict`. For OpenCode, `launch` returns once the terminal exists, and the prompt is delivered in the background. It is never resent, not even after a worker restart: the run then shows `not-started`, and closing its terminal frees the document. Every `agents.list` call names the run's `workspaceId`, because the default is whichever workspace has focus.
 
 `openInEditor` calls `editor.open` with a workspace-relative path. `showTerminal` calls `terminal.focus` with the stored run's id.
 
