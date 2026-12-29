@@ -373,7 +373,10 @@ export function createPlans(host: PlansHost): {
           } catch {
             // Remembering the agent choice is best-effort; it must not block a launch.
           }
-          await saveRuns(runs);
+          if (!(await saveRuns(runs))) {
+            delete memoryRuns[path];
+            throw new PlansError('action_failed', 'Could not save the launch.');
+          }
         });
         let terminalId: string;
         try {
@@ -391,13 +394,17 @@ export function createPlans(host: PlansHost): {
           throw new PlansError('action_failed', errorText(error));
         }
         await serial(async () => {
-          const runs = await loadRuns();
-          const current = runs[path] ?? stored;
           const early = earlySeen.delete(terminalId);
-          const updated = { ...current, terminalId, seen: current.seen || early };
-          runs[path] = updated;
+          const updated: StoredRun = { ...stored, terminalId, seen: early };
           memoryRuns[path] = { ...updated };
-          await saveRuns(runs);
+          try {
+            const runs = await loadRuns();
+            runs[path] = { ...updated };
+            memoryRuns[path] = { ...updated };
+            await saveRuns(runs);
+          } catch {
+            // The storage read failed: keep the launched run in memory and skip writing this list.
+          }
         });
         if (agent === 'opencode') void deliverOpencode(workspaceId, terminalId, text, stored.startedAt);
         return { terminalId };
