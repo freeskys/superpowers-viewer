@@ -366,7 +366,7 @@ Views and fixed copy:
 - Create: `orca-plugin/README.md`
 - Modify: `README.md`, `ARCHITECTURE.md`, this plan and its spec (status lines)
 
-- [ ] **Step 1:** Write `orca-plugin/README.md`: what the panel does, the install command with the folder's GitHub link, the spec's permission table, the statement that the plugin runs with the user's full access and is not sandboxed, and the v1 limits.
+- [ ] **Step 1:** Write `orca-plugin/README.md`: what the panel does, the install command for a cloned folder (Orca cannot install a repository subfolder from a Git link), the spec's permission table, the statement that the plugin runs with the user's full access and is not sandboxed, and the v1 limits.
 - [ ] **Step 2:** Add an Orca section to `README.md` that links to it.
 - [ ] **Step 3:** Update `ARCHITECTURE.md` sections 1 to 5 and 7 to 11: files, data flow, worker and panel, plugin storage keys, Orca as an external tool, the launch guard, `orca plugin test` as a local-only check, the limits and the date.
 - [ ] **Step 4 (coordinator, with the user):** Run `orca plugin dev watch orca-plugin` and check:
