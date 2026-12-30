@@ -21,6 +21,7 @@
 - 2026-12-30, agent: the plugin is installed from a clone of this repository. Why: Orca installs a Git source from the repository root only, and the plugin lives in a subfolder. A catalog entry or its own repository would allow a one-line install.
 - 2026-12-30, user: the panel is headed SPView and lists Todo, In Progress, Done, then No Status. Why: the user found the workspace name wrong as a heading and wanted Todo first.
 - 2026-12-30, user: the hello world sample stays in the repository as the launch check in ARCHITECTURE.md section 8. Why: it shows the whole launch works; it passed with Claude, Codex and OpenCode on 2026-12-30.
+- 2026-12-30, user: after the second failed whole-branch review, fix again with a new design: look for the agent under both workspace ids and always wait 10 seconds. Why: the workspace list is cut at 500 rows, so an absent workspace does not prove its agent is gone.
 
 ## Known bugs
 
