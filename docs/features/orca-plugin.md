@@ -36,7 +36,6 @@
 
 ## Not checked
 
-- The full OpenCode launch, from Start to a working agent, has not run in Orca as one sequence.
 - Whether the panel still follows file changes after more than five quiet minutes in a running Orca.
 - Why one run of npm test hung for 10 minutes in test/web.test.ts during the review of the panel; the next run passed in 9 seconds.
 - A real orca plugin install of the orca-plugin folder.

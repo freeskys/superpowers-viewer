@@ -200,6 +200,18 @@ node dist/src/cli.js [dir] [--web]   # run without installing
 - `.githooks/pre-commit` checks a temporary copy of the Git index with Prettier, including the staged Prettier config and ignore rules. It leaves the index and working tree intact.
 - shadcn CLI quirk: `npx shadcn add …` imports `cn` from the npm package `cn` and adds it as a dependency. Change the import to `@/lib/utils` and `npm uninstall cn` after every add.
 
+### Launch check in Orca
+
+The automated tests use a fake Orca host, so check real launches by hand with the sample "Hello World in TypeScript" (`docs/superpowers/{specs/2026-12-30-hello-typescript-design,plans/2026-12-30-hello-typescript}.md`). It stays `NOT IMPLEMENTED` on purpose.
+
+1. Commit or stash other work: the agent runs in this checkout.
+2. Run `orca plugin dev load orca-plugin`, approve it if asked, and focus this repository's workspace. SPView lists the sample under Todo at 0/4 steps.
+3. Open its plan, press Execute plan, choose Claude and press Start. Type nothing in the agent's terminal, except to answer a permission prompt, which SPView shows as "Needs you".
+4. While it runs, SPView shows "Working", and Show terminal focuses the agent's terminal.
+5. Pass: the sample moves to Done at 4/4 without a reload, `hello.ts` is gone, there is no new commit, and `git status` lists only the two sample files.
+6. Reset with `git restore docs/superpowers/plans/2026-12-30-hello-typescript.md docs/superpowers/specs/2026-12-30-hello-typescript-design.md`. The sample returns to Todo.
+7. Repeat steps 3 to 6 with Codex and OpenCode. OpenCode opens empty and receives its prompt about 5 seconds after it is ready.
+
 ## 9. Future Considerations / Roadmap
 
 - Column widths assume one cell per UTF-16 unit (`fit`): CJK titles and single-unit emoji misalign. Switch to a string-width function if users hit it.

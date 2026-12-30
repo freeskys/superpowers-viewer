@@ -23,6 +23,7 @@ Edit only the sections affected, keep its style (short bullets, real file and fu
 - `npm run lint`, `npm run format:check` and `npm run typecheck` must pass; CI (`.github/workflows/ci.yml`) runs all four.
 - `src/status.ts` stays free of Node APIs: the web bundle imports it.
 - Run `npm run sync:orca` after changing `src/docs.ts` or `src/status.ts`; it copies both into `orca-plugin/src/shared/`.
+- After changing how `orca-plugin/` launches, tracks or displays agents, ask the user to run the launch check in `ARCHITECTURE.md` section 8 with Claude, Codex and OpenCode. Never commit the sample's progress; reset it after each run.
 - The package has zero runtime dependencies; web libraries are dev dependencies, prebuilt into `dist/web`.
 - spview never writes to the docs it shows. Status changes come from the prompts in `executePrompt`, which follow the Superpowers skills; recheck them when those skills change.
 - Tests never touch the real clipboard or launch apps: inject `IO.copy` / `ServeOptions.opener`.
