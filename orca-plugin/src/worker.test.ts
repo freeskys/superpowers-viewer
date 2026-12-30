@@ -181,7 +181,7 @@ test('reports other failures as action_failed with the message', async () => {
   await mounted.deactivate();
 });
 
-testWithContext('launch works when the stored workspace id is gone', async (t) => {
+testWithContext('launch waits 10 s before relaunching when the old workspace id is missing', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const root = tempRepo();
   const plan = alphaPlan(root);
@@ -204,11 +204,19 @@ testWithContext('launch works when the stored workspace id is gone', async (t) =
   });
   const mounted = await mountWorker(worker, { host });
   try {
+    await assert.rejects(
+      mounted.request('plans.launch', { workspaceId: 'w2', path: plan, agent: 'claude' }),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'conflict');
+        return true;
+      },
+    );
+    assert.equal(host.calls.filter((call) => call.method === 'agent.launch').length, 0);
+
+    t.mock.timers.tick(10_001);
+    await flush();
     const launched = await mounted.request('plans.launch', { workspaceId: 'w2', path: plan, agent: 'claude' });
     assert.equal(launched.terminalId, 'term-2');
-    const lists = host.calls.filter((call) => call.method === 'agents.list');
-    assert.ok(lists.length > 0);
-    assert.ok(lists.every((call) => (call.params as { workspaceId?: string }).workspaceId === 'w2'));
     assert.equal(host.calls.filter((call) => call.method === 'agent.launch').length, 1);
     const runs = host.data().storage.runs as Record<string, { workspaceId: string; terminalId: string | null }>;
     assert.equal(runs[plan].workspaceId, 'w2');
@@ -218,7 +226,7 @@ testWithContext('launch works when the stored workspace id is gone', async (t) =
   }
 });
 
-testWithContext('launch refuses a working agent under the current workspace after the old id disappears', async (t) => {
+testWithContext('launch finds the agent in the old workspace when workspace.list is truncated', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const root = tempRepo();
   const plan = alphaPlan(root);
@@ -226,10 +234,11 @@ testWithContext('launch refuses a working agent under the current workspace afte
   const host = mockHost({
     results: {
       'workspace.readContext': workspaceContext('w2'),
-      'workspace.list': { workspaces: [workspaceRow('w2', root)], truncated: false },
+      'workspace.list': { workspaces: [workspaceRow('w2', root)], truncated: true },
       'agents.list': ({ workspaceId }: { workspaceId?: string }) => {
-        if (workspaceId !== 'w2') throw hostError('invalid_params', 'Unknown workspace.');
-        return { agents: [agentRow('term-1', 'working', now)] };
+        if (workspaceId === 'w2') return { agents: [] };
+        if (workspaceId === 'w-old') return { agents: [agentRow('term-1', 'working', now)] };
+        throw hostError('invalid_params', 'Unknown workspace.');
       },
       'agent.launch': { terminalId: 'term-2' },
     },
@@ -250,8 +259,86 @@ testWithContext('launch refuses a working agent under the current workspace afte
     );
     assert.equal(host.calls.filter((call) => call.method === 'agent.launch').length, 0);
     const runs = host.data().storage.runs as Record<string, { workspaceId: string; terminalId: string | null }>;
+    assert.equal(runs[plan].workspaceId, 'w-old');
+    assert.equal(runs[plan].terminalId, 'term-1');
+  } finally {
+    await mounted.deactivate();
+  }
+});
+
+testWithContext('launch clears a missing gap when the working agent returns under the new id', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const root = tempRepo();
+  const plan = alphaPlan(root);
+  const now = Date.now();
+  let agents = [agentRow('term-1', 'working', now)];
+  const host = mockHost({
+    results: {
+      'workspace.readContext': workspaceContext('w2'),
+      'workspace.list': { workspaces: [workspaceRow('w2', root)], truncated: false },
+      'agents.list': ({ workspaceId }: { workspaceId?: string }) => {
+        if (workspaceId === 'w2') return { agents };
+        throw hostError('invalid_params', 'Unknown workspace.');
+      },
+      'agent.launch': { terminalId: 'term-2' },
+    },
+    storage: {
+      runs: {
+        [plan]: { agent: 'claude', workspaceId: 'w-old', terminalId: 'term-1', startedAt: now - 5_000, seen: true },
+      },
+    },
+  });
+  const mounted = await mountWorker(worker, { host });
+  try {
+    await assert.rejects(
+      mounted.request('plans.launch', { workspaceId: 'w2', path: plan, agent: 'claude' }),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'conflict');
+        return true;
+      },
+    );
+    assert.equal(host.calls.filter((call) => call.method === 'agent.launch').length, 0);
+    const runs = host.data().storage.runs as Record<
+      string,
+      { workspaceId: string; terminalId: string | null; missingSince?: number }
+    >;
     assert.equal(runs[plan].workspaceId, 'w2');
     assert.equal(runs[plan].terminalId, 'term-1');
+
+    agents = [];
+    await assert.rejects(
+      mounted.request('plans.launch', { workspaceId: 'w2', path: plan, agent: 'claude' }),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'conflict');
+        return true;
+      },
+    );
+    assert.equal(host.calls.filter((call) => call.method === 'agent.launch').length, 0);
+
+    t.mock.timers.tick(9_000);
+    await flush();
+    agents = [agentRow('term-1', 'working', now)];
+    await assert.rejects(
+      mounted.request('plans.launch', { workspaceId: 'w2', path: plan, agent: 'claude' }),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'conflict');
+        return true;
+      },
+    );
+    const after = host.data().storage.runs as Record<string, { missingSince?: number }>;
+    assert.equal(after[plan].missingSince, undefined);
+
+    t.mock.timers.tick(2_000);
+    await flush();
+    agents = [];
+    await assert.rejects(
+      mounted.request('plans.launch', { workspaceId: 'w2', path: plan, agent: 'claude' }),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'conflict');
+        return true;
+      },
+    );
+    assert.equal(host.calls.filter((call) => call.method === 'agent.launch').length, 0);
   } finally {
     await mounted.deactivate();
   }
@@ -302,15 +389,62 @@ testWithContext('launch refuses when the old workspace still owns the working ag
     await assert.rejects(
       mounted.request('plans.launch', { workspaceId: 'w2', path: plan, agent: 'claude' }),
       (error: unknown) => {
-        assert.equal((error as { code?: string }).code, 'action_failed');
+        assert.equal((error as { code?: string }).code, 'conflict');
         return true;
       },
     );
     assert.equal(host.calls.filter((call) => call.method === 'agent.launch').length, 0);
-    const lists = host.calls.filter((call) => call.method === 'agents.list');
-    assert.ok(lists.every((call) => (call.params as { workspaceId?: string }).workspaceId === 'w-old'));
+    const lists = host.calls
+      .filter((call) => call.method === 'agents.list')
+      .map((call) => (call.params as { workspaceId?: string }).workspaceId);
+    assert.ok(lists.includes('w2'));
+    assert.ok(lists.includes('w-old'));
     runs = host.data().storage.runs as Record<string, { workspaceId: string; terminalId: string | null }>;
     assert.equal(runs[plan].workspaceId, 'w-old');
+  } finally {
+    await mounted.deactivate();
+  }
+});
+
+testWithContext('launch drops an idle run at once when the old workspace id is unknown', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const root = tempRepo();
+  const plan = alphaPlan(root);
+  const now = Date.now();
+  const host = mockHost({
+    results: {
+      'workspace.readContext': workspaceContext('w2'),
+      'workspace.list': {
+        workspaces: [workspaceRow('w-old', root), workspaceRow('w2', root)],
+        truncated: false,
+      },
+      'agents.list': ({ workspaceId }: { workspaceId?: string }) => {
+        if (workspaceId === 'w2') return { agents: [] };
+        throw hostError('invalid_params', 'Unknown workspace.');
+      },
+      'agent.launch': { terminalId: 'term-2' },
+    },
+    storage: {
+      runs: {
+        [plan]: {
+          agent: 'claude',
+          workspaceId: 'w-old',
+          terminalId: 'term-1',
+          startedAt: now - 20_000,
+          seen: true,
+          lastState: 'idle',
+        },
+      },
+    },
+  });
+  const mounted = await mountWorker(worker, { host });
+  try {
+    const launched = await mounted.request('plans.launch', { workspaceId: 'w2', path: plan, agent: 'claude' });
+    assert.equal(launched.terminalId, 'term-2');
+    assert.equal(host.calls.filter((call) => call.method === 'agent.launch').length, 1);
+    const runs = host.data().storage.runs as Record<string, { workspaceId: string; terminalId: string | null }>;
+    assert.equal(runs[plan].workspaceId, 'w2');
+    assert.equal(runs[plan].terminalId, 'term-2');
   } finally {
     await mounted.deactivate();
   }

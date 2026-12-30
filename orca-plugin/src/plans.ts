@@ -139,6 +139,26 @@ async function listAgents(host: PlansHost, workspaceId: string): Promise<AgentRo
   return Array.isArray(result?.agents) ? (result.agents as AgentRow[]) : [];
 }
 
+async function findAgentRow(
+  host: PlansHost,
+  terminalId: string,
+  workspaceId: string,
+  recordWorkspaceId: string,
+): Promise<{ row: AgentRow; workspaceId: string } | undefined> {
+  const current = await listAgents(host, workspaceId);
+  const here = current.find((agent) => agent.terminalId === terminalId);
+  if (here) return { row: here, workspaceId };
+  if (recordWorkspaceId === workspaceId) return undefined;
+  try {
+    const old = await listAgents(host, recordWorkspaceId);
+    const there = old.find((agent) => agent.terminalId === terminalId);
+    if (there) return { row: there, workspaceId: recordWorkspaceId };
+  } catch {
+    // A rejected listing counts as not listed.
+  }
+  return undefined;
+}
+
 interface SettledRun {
   state: Run['state'] | null;
   due: number | null; // absolute time just after which the state changes by time alone
@@ -452,44 +472,27 @@ export function createPlans(host: PlansHost): {
           const existing = map[path];
           let prior: StoredRun | null = null;
           if (existing) {
-            let agents: AgentRow[] = [];
-            let drop = false;
+            let row: AgentRow | undefined;
             if (existing.terminalId !== null) {
-              if (existing.workspaceId === workspaceId) {
-                agents = await listAgents(host, workspaceId);
-              } else {
-                const list = (await host.call('workspace.list')) as { workspaces?: WorkspaceRow[] } | null;
-                const oldExists = list?.workspaces?.some((row) => row.id === existing.workspaceId) ?? false;
-                if (oldExists) {
-                  agents = await listAgents(host, existing.workspaceId);
-                } else {
-                  agents = await listAgents(host, workspaceId);
-                  if (agents.some((row) => row.terminalId === existing.terminalId)) {
-                    existing.workspaceId = workspaceId;
-                    dirty = true;
-                  } else {
-                    drop = true;
-                  }
+              const found = await findAgentRow(host, existing.terminalId, workspaceId, existing.workspaceId);
+              if (found) {
+                row = found.row;
+                if (found.workspaceId !== existing.workspaceId) {
+                  existing.workspaceId = found.workspaceId;
+                  dirty = true;
                 }
               }
             }
-            if (drop) {
+            const settled = settleRun(existing, row, host.now());
+            if (settled.changed) dirty = true;
+            if (settled.state === null) {
               delete map[path];
               dirty = true;
+            } else if (settled.state !== 'idle') {
+              await save();
+              throw new PlansError('conflict', 'This document already has an agent starting or running.');
             } else {
-              const row =
-                existing.terminalId === null ? undefined : agents.find((c) => c.terminalId === existing.terminalId);
-              const settled = settleRun(existing, row, host.now());
-              if (settled.changed) dirty = true;
-              if (settled.state === null) {
-                delete map[path];
-                dirty = true;
-              } else if (settled.state !== 'idle') {
-                await save();
-                throw new PlansError('conflict', 'This document already has an agent starting or running.');
-              } else {
-                prior = existing;
-              }
+              prior = existing;
             }
           }
           run = { agent, workspaceId, terminalId: null, startedAt: host.now(), seen: false };
