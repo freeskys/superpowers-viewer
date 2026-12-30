@@ -522,6 +522,53 @@ testWithContext('a run last shown as idle drops at once when its terminal disapp
   }
 });
 
+testWithContext('an idle run that gets active work is kept when its terminal goes missing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const root = tempRepo();
+  const plan = alphaPlan(root);
+  const t0 = Date.now();
+  let agents = [agentRow('term-1', 'done', t0 - 11_000)];
+  const host = mockHost({
+    results: {
+      ...readyResults(root),
+      'agents.list': () => ({ agents }),
+      'agent.launch': { terminalId: 'term-2' },
+    },
+    storage: {
+      runs: {
+        [plan]: { agent: 'claude', workspaceId: 'w1', terminalId: 'term-1', startedAt: t0 - 11_000, seen: true },
+      },
+    },
+  });
+  const mounted = await mountWorker(worker, { host });
+  try {
+    let view = await mounted.request('plans.view');
+    assert.equal(view.state === 'ready' ? view.runs[plan]?.state : null, 'idle');
+
+    agents = [];
+    await mounted.emit('agent.status.changed', {
+      workspaceId: 'w1',
+      paneKey: 'pane-1',
+      terminalId: 'term-1',
+      state: 'working',
+      receivedAt: 1,
+    });
+    await assert.rejects(
+      mounted.request('plans.launch', { workspaceId: 'w1', path: plan, agent: 'claude' }),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'conflict');
+        return true;
+      },
+    );
+    assert.equal(host.calls.filter((call) => call.method === 'agent.launch').length, 0);
+    view = await mounted.request('plans.view');
+    assert.equal(view.state, 'ready');
+    assert.equal(view.state === 'ready' ? view.runs[plan]?.state : null, 'working');
+  } finally {
+    await mounted.deactivate();
+  }
+});
+
 testWithContext('a run last shown as needs-you keeps that label while its terminal is missing', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const root = tempRepo();

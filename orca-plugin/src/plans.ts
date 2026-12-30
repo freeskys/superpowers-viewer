@@ -286,6 +286,10 @@ export function createPlans(host: PlansHost): {
           delete run.missingSince;
           dirty = true;
         }
+        if (run.lastState === 'idle') {
+          delete run.lastState;
+          dirty = true;
+        }
       }
     if (pending.size === 0) activeIds.clear();
   };
