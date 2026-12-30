@@ -1,6 +1,6 @@
 # Orca Plugin Design
 
-> **Status: IN PROGRESS.** Approved; no code merged. Plan: `docs/superpowers/plans/2026-12-29-orca-plugin.md`.
+> **Status: IMPLEMENTED.** [#5](https://github.com/freeskys/superpowers-viewer/pull/5).
 
 ## Intent
 
