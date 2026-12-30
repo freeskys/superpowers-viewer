@@ -4,7 +4,7 @@ An Orca sidebar panel that lists the focused workspace's Superpowers plans and s
 
 ## What it does
 
-- Lists the focused workspace's plans and specs under In Progress, Todo, No Status and Done, with Done folded, a title/filename filter and each plan's checkbox progress.
+- Lists the focused workspace's plans and specs under Todo, In Progress, Done and No Status, with Done folded, a title/filename filter and each plan's checkbox progress.
 - Shows part of a document's rendered Markdown when opened, with **Open in editor** for the full file. Documents over 64 KiB are cut at a line break and marked truncated.
 - **Execute plan** (or **Create plan** for a spec without a plan) opens a confirmation showing the agent, workspace and full prompt, then starts the chosen agent in a new terminal in that workspace.
 - Shows **Starting**, **Working**, **Needs you** or **Not started** for a running agent, with **Show terminal**. `done` means the agent's turn ended, not that the plan is complete; plan status still comes from the file.

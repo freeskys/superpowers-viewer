@@ -25,7 +25,7 @@ import {
 } from 'orca';
 import { AGENTS, actionFor } from './model.js';
 import type { AgentId, DocBody, DocSummary, Run, View } from './model.js';
-import { DEFAULT_COLLAPSED, groupDocs, LABELS } from './shared/status.js';
+import { DEFAULT_COLLAPSED, groupDocs, KANBAN, LABELS } from './shared/status.js';
 import type { Status } from './shared/status.js';
 
 const KEEP_ALIVE_MS = 60_000; // Orca stops a worker idle for 5 minutes; the open panel pings it.
@@ -392,7 +392,7 @@ function ListView({ current }: { current: ReadyView }) {
           {groups.length === 0 ? (
             <EmptyState title="No plans or specs match this filter." />
           ) : (
-            [...sections].map(([status, list]) => (
+            KANBAN.filter((status) => sections.has(status)).map((status) => (
               <Collapsible
                 key={status}
                 title={LABELS[status]}
@@ -409,7 +409,7 @@ function ListView({ current }: { current: ReadyView }) {
                 }}
               >
                 <List label={LABELS[status]}>
-                  {list.map((group) => (
+                  {sections.get(status)?.map((group) => (
                     <ListItem key={group.id} title={group.docs[0].title} onPress={() => openDoc(group.docs[0].path)}>
                       <Text muted size="xs">
                         {meta(group.docs, current.runs)}

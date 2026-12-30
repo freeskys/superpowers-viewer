@@ -88,6 +88,18 @@ test('names the panel SPView and shows a workspace named after its branch once',
   assert.equal(view.find({ text: 'orca-plugin (orca-plugin)' }), null);
 });
 
+test('lists sections as Todo, In Progress, Done, No Status', async (t) => {
+  const noStatus = summary({ kind: 'spec', name: 'notes.md', title: 'Notes', status: 'unknown' });
+  const host = mockHost({ requests: { 'plans.view': () => ready([alphaPlan, betaSpec, noStatus, doneSpec]) } });
+  const view = await mounted(t, host);
+  await view.settled();
+  assert.deepEqual(
+    view.findAll({ type: 'Collapsible' }).map((section) => section.props.title),
+    ['Todo', 'In Progress', 'Done', 'No Status'],
+  );
+  await finish(view);
+});
+
 test('groups documents and folds Done', async (t) => {
   const host = mockHost({
     requests: {

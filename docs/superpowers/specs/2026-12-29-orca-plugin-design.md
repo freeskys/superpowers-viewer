@@ -38,7 +38,7 @@ Mockup: [spview panel in Orca mockup](https://claude.ai/artifact/LE6MHjB3ghPUmzz
 
 ### List
 
-- Groups appear in the order In Progress, Todo, No Status, Done, with Done folded. Empty groups are hidden.
+- Groups appear in the order Todo, In Progress, Done, No Status, with Done folded. Empty groups are hidden.
 - Each entry shows its title, whether it has a spec, a plan or both, and the plan's checkbox progress when it has checkboxes.
 - The filter matches titles and filenames, using the existing `groupDocs`.
 - An entry whose agent is active shows "Working" or "Needs you".
