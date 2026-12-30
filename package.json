@@ -1,6 +1,6 @@
 {
   "name": "superpowers-viewer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Terminal and web viewer for Superpowers plans and specs, with status grouping and a kanban board",
   "type": "module",
   "bin": {

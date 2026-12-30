@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "superpowers-viewer",
   "name": "Superpowers Viewer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Lists the focused workspace's Superpowers plans and specs, and starts an agent on one.",
   "license": "MIT",
   "engines": {
