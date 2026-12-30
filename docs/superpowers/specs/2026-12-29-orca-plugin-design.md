@@ -158,7 +158,7 @@ The minimum Orca version is 1.4.260, the first release with host API 1.10, which
 
 ## Documentation
 
-- `README.md`: installing from a clone with `orca plugin install <clone>/orca-plugin`. Orca installs a Git source from the repository root only, so a GitHub link to the folder does not work.
+- `README.md`: `orca plugin install freeskys/spview-orca`, a separate repository that holds the published copy. Orca installs a Git source from the repository root only, so a GitHub link to the folder does not work.
 - `ARCHITECTURE.md`: the new directory, front end, data flow, plugin storage, permissions, commands and limits.
 - `AGENTS.md`: run `npm run sync:orca` after changing `src/docs.ts` or `src/status.ts`.
 

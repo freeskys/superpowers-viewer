@@ -43,6 +43,7 @@ superpowers-viewer/
 │       └── shared/
 │           ├── docs.ts     # Generated copy of src/docs.ts (`npm run sync:orca`)
 │           └── status.ts   # Generated copy of src/status.ts (`npm run sync:orca`)
+├── scripts/publish-orca.sh # copies orca-plugin/ into a freeskys/spview-orca checkout for release (section 6)
 ├── test/                   # node:test suites, run against compiled dist/test
 │   ├── fixture.ts          # makeRepo(): temp repo with one doc per status
 │   ├── docs.test.ts        # status parsing, sorting, prompts
@@ -162,6 +163,7 @@ Data flows one way: files → `loadDocs` → `Doc[]` → views. Nothing in the p
 - Vite builds `index.html` and `mermaid.html` as separate entries. The renderer frame and its local chunks load on the first Mermaid preview.
 - Runs on the user's machine only; no monitoring.
 - CI: `.github/workflows/ci.yml` on push to `main` and on PRs, Node 22, 24 and 26: `npm ci` (builds), `npm audit --audit-level=moderate`, `lint`, `format:check`, `typecheck`, `coverage`. Read-only token, stale runs cancelled.
+- The Orca plugin is published from [freeskys/spview-orca](https://github.com/freeskys/spview-orca), a copy of `orca-plugin/` at the repository root, because Orca's directory needs the manifest there and SHA-1 commits (this repository uses SHA-256). To release: bump `version` in `orca-plugin/orca-plugin.json`, commit, run `scripts/publish-orca.sh <spview-orca checkout>`, then commit there and push a `vX.Y.Z` tag. Never edit the copy.
 - Dependabot opens weekly PRs for npm dev dependencies (grouped) and GitHub Actions.
 
 ## 7. Security Considerations
