@@ -6,8 +6,6 @@
 
 Show a repository's Superpowers plans and specs inside Orca, next to the agents that work on them, and start an agent on a plan without copying a prompt into a terminal.
 
-Mockup: [spview panel in Orca mockup](https://claude.ai/artifact/LE6MHjB3ghPUmzzuH2UGJY) (private to the repository owner).
-
 ## Goals
 
 - A sidebar panel lists the focused workspace's plans and specs by status, and updates when files or the focused workspace change.
@@ -132,7 +130,7 @@ Orca workspace/agent events ─┘        launch request ◀─────┘
 - The panel sends a workspace id, a document path and an agent name. The worker builds the prompt itself, and accepts only a path in the current `loadDocs` result and an agent from the fixed list.
 - The worker records a launch before calling `agent.launch` and refuses a second one for the same document. The record is kept in plugin storage, since Orca may stop an idle worker, and is removed if the launch fails.
 - If the plugin restarts before OpenCode has its prompt, the prompt is not sent. The panel shows "Not started", and closing that terminal makes Execute available again.
-- A launched agent may take a moment to appear in Orca's agent list. The record holds for 60 seconds before a missing agent counts as closed.
+- A launched agent may take a moment to appear in Orca's agent list. The record holds for 60 seconds before an agent that never appeared counts as closed. An agent that was working and disappears from the list counts as closed after 10 seconds, because Orca can return an empty list for a moment.
 
 | Permission        | Used for                                         |
 | ----------------- | ------------------------------------------------ |

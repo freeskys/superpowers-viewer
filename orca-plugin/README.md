@@ -51,6 +51,7 @@ The worker builds the prompt itself, and accepts only a listed document path in 
 - Documents over 64 KiB are cut at a line break and marked truncated; **Open in editor** shows the full file.
 - A launch can wait up to 60 seconds for its terminal to appear before the run is dropped.
 - Closing an agent's terminal frees a document that shows "Not started". If a plugin restart happens before OpenCode has its prompt, the prompt is not sent later; closing that terminal frees the document again.
+- After you close the terminal of a working agent, its document stays blocked for about 10 seconds.
 - An OpenCode prompt is typed 5 seconds after the agent is first listed `done`, and only if it is still `done`; if the agent never appears within 30 seconds, the prompt is given up and you must type it.
 - Orca stops an idle worker after about five minutes, so the open panel requests the plan list every 60 seconds to keep the worker and its file watcher alive. While the panel is closed, changes appear when it reopens.
 - The shown status can be up to a minute late when a refresh fails, and it corrects itself.

@@ -99,7 +99,7 @@ Implement the plan at ${rel}.
 
 Keep the plan's status current for spview, which watches ${abs}. If you work in a worktree, make these edits to that file, not the worktree copy, and do not commit them from the worktree:
 1. Before the first task, set the line under the title to `> **Status: IN PROGRESS.**` (add it if missing).
-2. When a task is complete and reviewed, change all of its `- [x]` steps to `- [x]`.
+2. When a task is complete and reviewed, change all of its `- [ ]` steps to `- [x]`.
 3. When all the work is complete and reviewed, set the line to `> **Status: IMPLEMENTED.**`, and set the same line in the spec linked from the plan header.
 ```
 
