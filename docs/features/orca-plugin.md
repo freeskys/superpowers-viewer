@@ -19,6 +19,8 @@
 - 2026-12-29, user: fix the small panel bugs found in review before the live check. Why: the live check should test the version that is kept.
 - 2026-12-30, user: ship with a status that can be up to a minute late when a refresh fails at the moment it falls due, and after a failed launch in a workspace the user left and came back to. Why: both correct themselves, and no wrong or second agent starts.
 - 2026-12-30, agent: the plugin is installed from a clone of this repository. Why: Orca installs a Git source from the repository root only, and the plugin lives in a subfolder. A catalog entry or its own repository would allow a one-line install.
+- 2026-12-30, user: the panel is headed SPView and lists Todo, In Progress, Done, then No Status. Why: the user found the workspace name wrong as a heading and wanted Todo first.
+- 2026-12-30, user: the hello world sample stays in the repository as the launch check in ARCHITECTURE.md section 8. Why: it shows the whole launch works; it passed with Claude, Codex and OpenCode on 2026-12-30.
 
 ## Known bugs
 
@@ -39,3 +41,4 @@
 - Whether the panel still follows file changes after more than five quiet minutes in a running Orca.
 - Why one run of npm test hung for 10 minutes in test/web.test.ts during the review of the panel; the next run passed in 9 seconds.
 - A real orca plugin install of the orca-plugin folder.
+- Open in editor, the Needs you label, and the cut view of a plan over 64 KiB, in a running Orca.
