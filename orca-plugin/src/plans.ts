@@ -67,15 +67,19 @@ interface StoredRun {
   terminalId: string | null;
   startedAt: number;
   seen: boolean;
+  lastState?: Run['state'];
+  missingSince?: number;
 }
 
 type StoredRuns = Record<string, StoredRun>;
 
 const DONE_SETTLE_MS = 10_000;
+const GONE_SETTLE_MS = 10_000;
 const START_TIMEOUT_MS = 30_000;
 const MISSING_TIMEOUT_MS = 60_000;
 const OPENCODE_DELAY_MS = 5_000;
 const AGENT_POLL_MS = 1_000;
+const RUN_STATES: readonly Run['state'][] = ['starting', 'working', 'needs-you', 'idle', 'not-started'];
 
 function isRemote(row: WorkspaceRow): boolean {
   return (row.hostId !== null && row.hostId !== 'local') || /^(\\\\|\/\/)/.test(row.path);
@@ -111,15 +115,23 @@ function readRuns(value: unknown): StoredRuns {
     if (run.terminalId !== null && typeof run.terminalId !== 'string') continue;
     if (typeof run.startedAt !== 'number' || !Number.isFinite(run.startedAt)) continue;
     if (typeof run.seen !== 'boolean') continue;
-    runs[key] = {
+    const stored: StoredRun = {
       agent: run.agent,
       workspaceId: run.workspaceId,
       terminalId: run.terminalId,
       startedAt: run.startedAt,
       seen: run.seen,
     };
+    if (isRunState(run.lastState)) stored.lastState = run.lastState;
+    if (typeof run.missingSince === 'number' && Number.isFinite(run.missingSince) && run.missingSince >= 0)
+      stored.missingSince = run.missingSince;
+    runs[key] = stored;
   }
   return runs;
+}
+
+function isRunState(value: unknown): value is Run['state'] {
+  return typeof value === 'string' && (RUN_STATES as readonly string[]).includes(value);
 }
 
 async function listAgents(host: PlansHost, workspaceId: string): Promise<AgentRow[]> {
@@ -130,31 +142,68 @@ async function listAgents(host: PlansHost, workspaceId: string): Promise<AgentRo
 interface SettledRun {
   state: Run['state'] | null;
   due: number | null; // absolute time just after which the state changes by time alone
+  changed: boolean;
 }
 
 function settleRun(run: StoredRun, row: AgentRow | undefined, now: number): SettledRun {
-  if (!row) {
-    if (run.seen || now - run.startedAt > MISSING_TIMEOUT_MS) return { state: null, due: null };
-    return { state: 'starting', due: run.startedAt + MISSING_TIMEOUT_MS + 1 };
-  }
-  if (row.state === 'working') {
-    run.seen = true;
-    return { state: 'working', due: null };
-  }
-  if (row.state === 'blocked' || row.state === 'waiting') {
-    run.seen = true;
-    return { state: 'needs-you', due: null };
-  }
-  if (row.state === 'done') {
-    if (run.seen) {
-      if (now - row.stateStartedAt > DONE_SETTLE_MS) return { state: 'idle', due: null };
-      return { state: 'working', due: row.stateStartedAt + DONE_SETTLE_MS + 1 };
+  const known =
+    row && (row.state === 'working' || row.state === 'blocked' || row.state === 'waiting' || row.state === 'done')
+      ? row
+      : undefined;
+  if (!known) {
+    if (!run.seen) {
+      if (now - run.startedAt > MISSING_TIMEOUT_MS) return { state: null, due: null, changed: false };
+      return { state: 'starting', due: run.startedAt + MISSING_TIMEOUT_MS + 1, changed: false };
     }
-    if (now - run.startedAt > START_TIMEOUT_MS) return { state: 'not-started', due: null };
-    return { state: 'starting', due: run.startedAt + START_TIMEOUT_MS + 1 };
+    if (run.lastState === 'idle') return { state: null, due: null, changed: false };
+    let changed = false;
+    if (run.missingSince === undefined) {
+      run.missingSince = now;
+      changed = true;
+    }
+    if (now - run.missingSince > GONE_SETTLE_MS) return { state: null, due: null, changed };
+    return {
+      state: run.lastState ?? 'working',
+      due: run.missingSince + GONE_SETTLE_MS + 1,
+      changed,
+    };
   }
-  if (run.seen || now - run.startedAt > MISSING_TIMEOUT_MS) return { state: null, due: null };
-  return { state: 'starting', due: run.startedAt + MISSING_TIMEOUT_MS + 1 };
+  let changed = false;
+  if (run.missingSince !== undefined) {
+    delete run.missingSince;
+    changed = true;
+  }
+  let state: Run['state'];
+  let due: number | null = null;
+  if (known.state === 'working') {
+    state = 'working';
+    if (!run.seen) {
+      run.seen = true;
+      changed = true;
+    }
+  } else if (known.state === 'blocked' || known.state === 'waiting') {
+    state = 'needs-you';
+    if (!run.seen) {
+      run.seen = true;
+      changed = true;
+    }
+  } else if (run.seen) {
+    if (now - known.stateStartedAt > DONE_SETTLE_MS) state = 'idle';
+    else {
+      state = 'working';
+      due = known.stateStartedAt + DONE_SETTLE_MS + 1;
+    }
+  } else if (now - run.startedAt > START_TIMEOUT_MS) {
+    state = 'not-started';
+  } else {
+    state = 'starting';
+    due = run.startedAt + START_TIMEOUT_MS + 1;
+  }
+  if (run.lastState !== state) {
+    run.lastState = state;
+    changed = true;
+  }
+  return { state, due, changed };
 }
 
 async function workspaceFor(host: PlansHost, workspaceId: string): Promise<WorkspaceRow> {
@@ -227,7 +276,17 @@ export function createPlans(host: PlansHost): {
   const applyActive = () => {
     if (!runs) return;
     for (const id of activeIds)
-      for (const run of Object.values(runs)) if (run.terminalId === id && !run.seen) run.seen = dirty = true;
+      for (const run of Object.values(runs)) {
+        if (run.terminalId !== id) continue;
+        if (!run.seen) {
+          run.seen = true;
+          dirty = true;
+        }
+        if (run.missingSince !== undefined) {
+          delete run.missingSince;
+          dirty = true;
+        }
+      }
     if (pending.size === 0) activeIds.clear();
   };
   const load = async (): Promise<StoredRuns> => {
@@ -336,15 +395,14 @@ export function createPlans(host: PlansHost): {
           for (const docPath of mineRuns) {
             const run = map[docPath];
             const row = run.terminalId === null ? undefined : agents.find((a) => a.terminalId === run.terminalId);
-            const before = run.seen;
             const settled = settleRun(run, row, now);
+            if (settled.changed) dirty = true;
             if (settled.due !== null && (nextDue === null || settled.due < nextDue)) nextDue = settled.due;
             const state = settled.state;
             if (state === null) {
               delete map[docPath];
               dirty = true;
             } else {
-              if (run.seen !== before) dirty = true;
               visible[docPath] = { agent: run.agent, state, terminalId: run.terminalId };
             }
           }
@@ -390,19 +448,44 @@ export function createPlans(host: PlansHost): {
           const existing = map[path];
           let prior: StoredRun | null = null;
           if (existing) {
-            const agents = existing.terminalId === null ? [] : await listAgents(host, existing.workspaceId);
-            const row =
-              existing.terminalId === null ? undefined : agents.find((c) => c.terminalId === existing.terminalId);
-            const before = existing.seen;
-            const state = settleRun(existing, row, host.now()).state;
-            if (existing.seen !== before) dirty = true;
-            if (state === null) {
+            let agents: AgentRow[] = [];
+            let drop = false;
+            if (existing.terminalId !== null) {
+              if (existing.workspaceId === workspaceId) {
+                agents = await listAgents(host, workspaceId);
+              } else {
+                const list = (await host.call('workspace.list')) as { workspaces?: WorkspaceRow[] } | null;
+                const oldExists = list?.workspaces?.some((row) => row.id === existing.workspaceId) ?? false;
+                if (oldExists) {
+                  agents = await listAgents(host, existing.workspaceId);
+                } else {
+                  agents = await listAgents(host, workspaceId);
+                  if (agents.some((row) => row.terminalId === existing.terminalId)) {
+                    existing.workspaceId = workspaceId;
+                    dirty = true;
+                  } else {
+                    drop = true;
+                  }
+                }
+              }
+            }
+            if (drop) {
               delete map[path];
               dirty = true;
-            } else if (state !== 'idle') {
-              throw new PlansError('conflict', 'This document already has an agent starting or running.');
             } else {
-              prior = existing;
+              const row =
+                existing.terminalId === null ? undefined : agents.find((c) => c.terminalId === existing.terminalId);
+              const settled = settleRun(existing, row, host.now());
+              if (settled.changed) dirty = true;
+              if (settled.state === null) {
+                delete map[path];
+                dirty = true;
+              } else if (settled.state !== 'idle') {
+                await save();
+                throw new PlansError('conflict', 'This document already has an agent starting or running.');
+              } else {
+                prior = existing;
+              }
             }
           }
           run = { agent, workspaceId, terminalId: null, startedAt: host.now(), seen: false };
