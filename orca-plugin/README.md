@@ -1,6 +1,10 @@
-# Superpowers Viewer for Orca
+# SPView for Orca
 
 An Orca sidebar panel that lists the focused workspace's Superpowers plans and specs by status, shows a linked spec and plan together, and starts Claude, Codex or OpenCode on a plan after a confirmation.
+
+SPView is an unofficial, independent plugin. It is not affiliated with or endorsed by Orca or the Superpowers project.
+
+![SPView panel listing plans and specs under Todo, In Progress and Done](images/list.png)
 
 ## What it does
 
@@ -14,16 +18,17 @@ The plugin never writes to plans or specs. Status changes come from the launched
 
 ## Install
 
-Requires Orca 1.4.260 or later (host API 1.10). Orca installs Git links from the repository root only, so clone the repository and install the `orca-plugin` folder:
+Requires Orca 1.4.260 or later (host API 1.10).
 
 ```sh
-git clone https://github.com/freeskys/superpowers-viewer
-orca plugin install superpowers-viewer/orca-plugin
+orca plugin install freeskys/spview-orca
 ```
 
-To update, pull the repository and run the install command again. Orca asks for approval and prints the exact `--approve <fingerprint>` command to re-run; read that approval first. The plugin has no build step and no runtime dependencies; Orca loads its TypeScript directly.
+Orca asks for approval and prints the exact `--approve <fingerprint>` command to re-run; read that approval first. The plugin has no build step and no runtime dependencies; Orca loads its TypeScript directly.
 
-For local development from a checkout:
+## Development
+
+The plugin is developed in [`orca-plugin/`](https://github.com/freeskys/superpowers-viewer/tree/main/orca-plugin) of superpowers-viewer; [spview-orca](https://github.com/freeskys/spview-orca) holds the published copy. Report issues and send changes to superpowers-viewer. From a checkout of it:
 
 ```sh
 orca plugin dev watch orca-plugin

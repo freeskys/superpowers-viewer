@@ -1,10 +1,15 @@
 {
   "manifestVersion": 2,
   "id": "superpowers-viewer",
-  "name": "Superpowers Viewer",
+  "name": "SPView",
   "version": "0.1.1",
   "description": "Lists the focused workspace's Superpowers plans and specs, and starts an agent on one.",
   "license": "MIT",
+  "screenshots": [
+    { "path": "images/list.png", "alt": "SPView panel listing plans and specs under Todo, In Progress and Done" },
+    { "path": "images/document.png", "alt": "A spec opened in the panel, with a tab for its plan" },
+    { "path": "images/launch.png", "alt": "The confirmation with the workspace, agent and full prompt" }
+  ],
   "engines": {
     "orca": ">=1.4.260"
   },

@@ -1,6 +1,6 @@
 # Orca Plugin Implementation Plan
 
-> **Status: IN PROGRESS.** Tasks 0 to 6 done on `orca-plugin`, except the check in Orca (Task 6, Step 4); nothing merged to `main`.
+> **Status: IMPLEMENTED.** [#5](https://github.com/freeskys/superpowers-viewer/pull/5). Task 6, Step 4 is partly done: not checked in a running Orca are Open in editor, "Needs you", a large plan, and an edit after five quiet minutes.
 
 > **For agentic workers:** This repository's owner runs multi-task plans through Orca orchestration (one executor per task, then a fresh reviewer from another vendor). That replaces the default Superpowers execution skill. Steps use checkbox (`- [ ]`) syntax for tracking.
 

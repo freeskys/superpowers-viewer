@@ -91,7 +91,7 @@ Paste the prompt into your agent. It asks the agent to keep the doc current (set
 
 ## Orca plugin
 
-The same plans-and-specs view is available as an [Orca](https://github.com/stablyai/orca) sidebar panel in [`orca-plugin/`](orca-plugin/README.md). It lists the focused workspace's plans and specs, opens a linked spec and plan, and starts Claude, Codex or OpenCode on a plan after one confirmation. Requires Orca 1.4.260 or later; see [orca-plugin/README.md](orca-plugin/README.md) for install steps, permissions and v1 limits.
+The same plans-and-specs view is available as an [Orca](https://github.com/stablyai/orca) sidebar panel, SPView: `orca plugin install freeskys/spview-orca`. It lists the focused workspace's plans and specs, opens a linked spec and plan, and starts Claude, Codex or OpenCode on a plan after one confirmation. Requires Orca 1.4.260 or later; see [orca-plugin/README.md](orca-plugin/README.md) for approval, permissions and v1 limits.
 
 ## Status
 
