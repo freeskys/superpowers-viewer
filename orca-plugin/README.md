@@ -4,6 +4,8 @@ An Orca sidebar panel that lists the focused workspace's Superpowers plans and s
 
 SPView is an unofficial, independent plugin. It is not affiliated with or endorsed by Orca or the Superpowers project.
 
+![SPView panel listing plans and specs under Todo, In Progress and Done](images/list.png)
+
 ## What it does
 
 - Lists the focused workspace's plans and specs under Todo, In Progress, Done and No Status, with Done folded, a title/filename filter and each plan's checkbox progress.

@@ -30,6 +30,7 @@ superpowers-viewer/
 ├── orca-plugin/            # Orca plugin folder (installed alone, so it cannot import ../src)
 │   ├── .gitignore          # Ignores node_modules/ and the generated .orca/
 │   ├── README.md           # Install, permissions and v1 limits for the plugin
+│   ├── images/             # screenshots for the plugin directory (2560×1600), listed in the manifest
 │   ├── orca-plugin.json    # Manifest: trusted-worker, panel, workspace/agent events, capabilities
 │   ├── tsconfig.json       # Plugin typecheck against .orca/types (written by `orca plugin types`)
 │   └── src/
