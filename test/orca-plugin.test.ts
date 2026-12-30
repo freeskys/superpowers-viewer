@@ -614,6 +614,10 @@ test('runs follow the agent', async () => {
     state.agents.w1 = [];
     view = await plans.view();
     assert.ok(view.state === 'ready');
+    assert.equal(view.runs[alphaPath].state, 'working');
+    clock.advance(10_001);
+    view = await plans.view();
+    assert.ok(view.state === 'ready');
     assert.equal(view.runs[alphaPath], undefined);
     const stored = state.values.get('runs') as Record<string, unknown>;
     assert.ok(!(alphaPath in stored));
