@@ -232,7 +232,7 @@ async function openConfirm(doc: DocSummary, kind: 'execute' | 'create'): Promise
       kind,
       path: doc.path,
       workspaceId,
-      workspace: `${current.workspace.name} (${current.workspace.branch})`,
+      workspace: workspaceLabel(current.workspace),
       prompt: answer.prompt,
     });
   } catch (error) {
@@ -379,9 +379,9 @@ function ListView({ current }: { current: ReadyView }) {
   return (
     <Stack gap="md">
       <Row justify="between" align="center">
-        <Heading>{current.workspace.name}</Heading>
+        <Heading>SPView</Heading>
         <Text muted size="sm">
-          {current.workspace.branch}
+          {workspaceLabel(current.workspace)}
         </Text>
       </Row>
       {current.docs.length === 0 ? (
@@ -538,6 +538,10 @@ function StartedView() {
       </Row>
     </Stack>
   );
+}
+
+function workspaceLabel({ name, branch }: { name: string; branch: string }): string {
+  return name === branch ? name : `${name} (${branch})`;
 }
 
 export default function Panel() {

@@ -78,6 +78,16 @@ async function finish(view: TestPanel): Promise<void> {
   await unmount(view);
 }
 
+test('names the panel SPView and shows a workspace named after its branch once', async (t) => {
+  const workspace = { id: 'w1', name: 'orca-plugin', branch: 'orca-plugin' };
+  const host = mockHost({ requests: { 'plans.view': () => ready([alphaPlan], {}, workspace) } });
+  const view = await mounted(t, host);
+  await flush();
+  assert.ok(view.find({ text: 'SPView' }));
+  assert.ok(view.find({ text: 'orca-plugin' }));
+  assert.equal(view.find({ text: 'orca-plugin (orca-plugin)' }), null);
+});
+
 test('groups documents and folds Done', async (t) => {
   const host = mockHost({
     requests: {
@@ -309,8 +319,7 @@ test('closes the confirmation when the workspace changes', async (t) => {
   await view.settled();
   assert.equal(view.find({ text: 'Execute this plan?' }), null);
   assert.equal(view.find({ text: 'Start Claude' }), null);
-  assert.ok(view.find({ text: 'Other Repo' }));
-  assert.ok(view.find({ text: 'dev' }));
+  assert.ok(view.find({ text: 'Other Repo (dev)' }));
   assert.equal(launches, 0);
   await finish(view);
 });
@@ -330,7 +339,7 @@ test('ignores late answers', async (t) => {
   });
   const view = await mounted(t, host);
   await view.settled();
-  assert.ok(view.find({ text: 'Initial Repo' }));
+  assert.ok(view.find({ text: 'Initial Repo (main)' }));
 
   defer = true;
   const first = view.post('plans.changed', {});
@@ -346,8 +355,8 @@ test('ignores late answers', async (t) => {
   pendingViews[0](oldView);
   await Promise.all([first, second]);
   await view.settled();
-  assert.ok(view.find({ text: 'New Repo' }));
-  assert.equal(view.find({ text: 'Old Repo' }), null);
+  assert.ok(view.find({ text: 'New Repo (new)' }));
+  assert.equal(view.find({ text: 'Old Repo (old)' }), null);
 
   const opening = view.press({ label: 'Alpha Spec' });
   await flush();
@@ -510,7 +519,7 @@ async function openSecondWorkspaceConfirm(
   pending.push(view.post('plans.changed', {}));
   await flush();
   await flush();
-  assert.ok(view.find({ text: 'Other Repo' }));
+  assert.ok(view.find({ text: 'Other Repo (dev)' }));
   pending.push(view.press({ label: 'Beta Spec' }));
   await flush();
   pending.push(view.press({ text: 'Create plan' }));
