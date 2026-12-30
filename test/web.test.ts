@@ -148,13 +148,18 @@ test('POST /api/open opens only listed docs, only from our own origin with JSON'
   assert.equal(opened.length, 1);
 });
 
-test('GET /api/events pushes a change when a doc is written', async (t) => {
+test('GET /api/events pushes a change when a doc is written', { timeout: 10_000 }, async (t) => {
   const root = makeRepo();
   const { server, url } = await serve(root, { port: 0, webDir: webDir() });
+  let writes: NodeJS.Timeout | undefined;
   t.after(() => {
+    clearInterval(writes);
     server.closeAllConnections();
     server.close();
   });
+  // macOS can miss a write made while the watcher is starting, so write until the change arrives.
+  const write = () =>
+    fs.writeFileSync(path.join(root, 'docs/superpowers/plans/2026-01-02-beta.md'), '# Beta\n- [x] done\n');
   const { port } = new URL(url);
   const got = await new Promise<string>((resolve, reject) => {
     http
@@ -163,8 +168,10 @@ test('GET /api/events pushes a change when a doc is written', async (t) => {
         let buf = '';
         res.on('data', (c) => {
           buf += c;
-          if (buf.includes(': connected'))
-            fs.writeFileSync(path.join(root, 'docs/superpowers/plans/2026-01-02-beta.md'), '# Beta\n- [x] done\n');
+          if (!writes && buf.includes(': connected')) {
+            write();
+            writes = setInterval(write, 500);
+          }
           if (buf.includes('data: change')) {
             resolve(buf);
             res.destroy();

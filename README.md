@@ -89,6 +89,10 @@ The main action (`x`, or the button beside each doc) follows the Superpowers flo
 
 Paste the prompt into your agent. It asks the agent to keep the doc current (set `Status: IN PROGRESS`, tick each `- [ ]`, then `Status: IMPLEMENTED`) at its absolute path, so even an agent in a git worktree moves the card on your board. Copying uses `pbcopy`, `wl-copy`, `xclip`, `xsel` or `clip`, falling back to OSC 52; the web viewer shows the text to copy by hand if the browser blocks the clipboard.
 
+## Orca plugin
+
+The same plans-and-specs view is available as an [Orca](https://github.com/stablyai/orca) sidebar panel in [`orca-plugin/`](orca-plugin/README.md). It lists the focused workspace's plans and specs, opens a linked spec and plan, and starts Claude, Codex or OpenCode on a plan after one confirmation. Requires Orca 1.4.260 or later; see [orca-plugin/README.md](orca-plugin/README.md) for install steps, permissions and v1 limits.
+
 ## Status
 
 `spview` reads a doc's `> **Status: …**` line (`NOT IMPLEMENTED` → Todo, `IN PROGRESS`, `IMPLEMENTED` → Done); without one, its checkboxes decide. A spec without a status follows its linked plan. A doc in **No Status** just needs a status line.
